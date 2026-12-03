@@ -1,0 +1,36 @@
+{
+    "name": "@cnc-studio/domain",
+    "version": "0.1.0",
+    "sideEffects": false,
+    "files": [
+        "dist",
+        "index.ts",
+        "model",
+        "repositories"
+    ],
+    "scripts": {
+        "type-check": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@kinotic-ai/core": "catalog:",
+        "@kinotic-ai/persistence": "catalog:"
+    },
+    "peerDependencies": {
+        "typescript": ">=4.5.0"
+    },
+    "peerDependenciesMeta": {
+        "typescript": {
+            "optional": true
+        }
+    },
+    "type": "module",
+    "exports": {
+        ".": {
+            "development": "./index.ts",
+            "bun": "./index.ts",
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./package.json": "./package.json"
+    }
+}
