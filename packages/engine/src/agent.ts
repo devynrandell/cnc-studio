@@ -1,5 +1,5 @@
 // Design agent: conversation state, spec building, clarifying questions, edits, generation with validate + retry.
-import { interpret, type Edit } from './assistant'
+import { interpret, type Edit, type SpecTurn } from './assistant'
 import { buildPart, type BuiltPart } from './design'
 import { ForbiddenMaterial, UnknownMaterial, type Library } from './library'
 import { ValidationError } from './part'
@@ -31,7 +31,10 @@ export interface AgentReply {
   attempts: number
   used_fallback: boolean
   summary: string
+  /** a free-form part waits for a CAD model from the AI */
+  needs_cad?: boolean
 }
+export interface TurnOptions { pre?: SpecTurn | null; deferCustom?: boolean }
 const reply = (r: Partial<AgentReply> & Pick<AgentReply, 'reply' | 'status'>): AgentReply =>
   ({ questions: [], spec: null, built: null, changes: [], attempts: 0, used_fallback: false, summary: '', ...r })
 
@@ -61,7 +64,7 @@ export function prepareSpecSafe(spec: Spec): Spec { try { return prepareSpec(spe
 export class Agent {
   constructor(readonly lib: Library) {}
 
-  turn(state: ConvState, message: string | null, answers0: Record<string, any> | null = null): AgentReply {
+  turn(state: ConvState, message: string | null, answers0: Record<string, any> | null = null, opts: TurnOptions = {}): AgentReply {
     const changes: string[] = []
     const answers = { ...(answers0 ?? {}) }
     const skipRest = !!answers.skip_rest
@@ -83,7 +86,7 @@ export class Agent {
     if (Object.keys(answers).length) state.pending = state.pending.filter(q => !(q.id in answers))
     // 2. free text goes to the helper
     if (message) {
-      const t = interpret(message, state.spec, pendingFields)
+      const t = opts.pre ?? interpret(message, state.spec, pendingFields)
       if (t.intent === 'unsupported' || (t.intent === 'chat' && state.spec === null)) {
         state.pending = [this.objectQuestion()]
         return this.finish(state, reply({ reply: t.reply, status: 'needs_info', questions: state.pending }))
@@ -128,19 +131,22 @@ export class Agent {
       spec.provenance = { ...(spec.provenance ?? {}), material: 'default' }
       changes.push("I'll assume hardwood.")
     }
-    const r = this.generate(state)
+    const r = this.generate(state, opts)
     r.changes = changes
     return this.finish(state, r)
   }
 
   /** Build the model from state.spec (template), validate, shrink lettering and retry when it does not fit. */
-  generate(state: ConvState): AgentReply {
+  generate(state: ConvState, opts: TurnOptions = {}): AgentReply {
     let spec = state.spec!
     const feedback: string[] = []
     let attempts = 0
     let built: BuiltPart | null = null
     let fallback = false
-    if (spec.object_type === 'custom') { fallback = true; spec = this.fallbackSpec(spec); state.spec = spec }
+    if (spec.object_type === 'custom' && !spec.cad) {
+      if (opts.deferCustom) return reply({ reply: '', status: 'generated', spec, needs_cad: true })
+      fallback = true; spec = this.fallbackSpec(spec); state.spec = spec
+    }
     for (let i = 0; i < MAX_RETRIES; i++) {
       attempts++
       try { built = buildPart(spec, this.lib); break } catch (e) {

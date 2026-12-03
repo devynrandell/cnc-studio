@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { AiSettings } from "../components/AiSettings";
 import type { CutType, Feeds, LibraryLimits, Material, Tool, ToolKind } from "../api/types";
 import { BitIcon } from "../components/BitIcon";
 import { useApp } from "../state";
@@ -96,6 +97,7 @@ export function Tools() {
   const counts = { all: tools?.length ?? 0, rack: tools?.filter((t) => t.active).length ?? 0, catalog: tools?.filter((t) => !t.active).length ?? 0 };
   return (
     <div className="tools">
+      <AiSettings />
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="row">
           {limits && <span className="pill ok"><span className="dot" />Deepest through-cut {limits.max_through_mm.toFixed(1)} mm ({inch(limits.max_through_mm)})</span>}

@@ -63,4 +63,10 @@ export class KinoticStore implements StudioStore {
     Object.assign(e, { id: 'library', updated: Date.now() / 1000, dataJson: JSON.stringify(d) })
     await this.library.save(e)
   }
+  async getSettings() { const e = await this.library.findById('settings'); return e ? P<Record<string, any>>(e.dataJson, {}) : {} }
+  async putSettings(st: Record<string, any>) {
+    const e = new CncLibrary()
+    Object.assign(e, { id: 'settings', updated: Date.now() / 1000, dataJson: JSON.stringify(st) })
+    await this.library.save(e)
+  }
 }

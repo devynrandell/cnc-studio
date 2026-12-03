@@ -50,6 +50,8 @@ export const camProgress = { listener: null as ((frac: number, what: string) => 
 
 export const api = {
   health: () => call<Health>(() => studio().health()),
+  aiSettings: () => call<{ configured: boolean; model: string; key_hint: string | null }>(() => studio().aiSettings()),
+  setAi: (b: { key?: string | null; model?: string | null }) => call<{ configured: boolean; model: string; key_hint: string | null }>(() => studio().setAi(b)),
   chat: (b: { project_id?: string | null; message?: string; answers?: Record<string, unknown> }) => call<ChatResponse>(() => studio().chat(b)),
   templates: () => call<Template[]>(() => studio().templates()),
   projectFromTemplate: (key: string, params: Record<string, unknown> = {}) => call<Project>(() => studio().projectFromTemplate(key, params)),

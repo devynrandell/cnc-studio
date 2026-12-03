@@ -25,7 +25,7 @@ export interface Ctx {
   /** true when the current level includes features meant for `need` */
   can: (need: Level) => boolean;
   route: Route; go: (r: Route) => void;
-  health: Health | null;
+  health: Health | null; refreshHealth: () => void;
   machine: MachineStatus; sendMachine: (cmd: Record<string, unknown>) => boolean;
   /** the toolpath plan the user is looking at / about to send */
   cam: CamResult | null; setCam: (c: CamResult | null) => void;
@@ -53,13 +53,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const can = useCallback((need: Level) => atLeast(level, need), [level]);
 
   useEffect(() => { const f = () => setRoute(routeFromHash(location.hash)); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  useEffect(() => { api.health().then(setHealth).catch(() => setHealth(null)); }, []);
+  const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => setHealth(null)); }, []);
+  useEffect(() => { refreshHealth(); }, [refreshHealth]);
 
   const go = useCallback((r: Route) => { location.hash = `/${r}`; }, []);
   const setProjectId = useCallback((id: string | null) => { setPid(id); if (id) localStorage.setItem("projectId", id); else localStorage.removeItem("projectId"); }, []);
   const showError = useCallback((msg: string) => { setToast(msg); window.setTimeout(() => setToast(null), 5000); }, []);
 
-  const value = useMemo<Ctx>(() => ({ level, setLevel, can, route, go, health, machine, sendMachine: send, cam, setCam, projectId, setProjectId, seed, setSeed, toast, showError }),
-    [level, setLevel, can, route, go, health, machine, send, cam, projectId, setProjectId, seed, toast, showError]);
+  const value = useMemo<Ctx>(() => ({ level, setLevel, can, route, go, health, refreshHealth, machine, sendMachine: send, cam, setCam, projectId, setProjectId, seed, setSeed, toast, showError }),
+    [level, setLevel, can, route, go, health, refreshHealth, machine, send, cam, projectId, setProjectId, seed, toast, showError]);
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

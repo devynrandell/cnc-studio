@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import { hasWebSerial, wifiAllowed } from "@cnc-studio/engine";
+import { bridgeStatus, hasWebSerial, wifiAllowed } from "@cnc-studio/engine";
 import type { MachineStatus, Tool } from "../api/types";
 import { BitIcon } from "../components/BitIcon";
 import { BoardScan } from "../components/BoardScan";
@@ -39,7 +39,17 @@ export function Machine() {
   const [host, setHost] = useState(localStorage.getItem("fluidnc_host") ?? "");
   const [kind, setKind] = useState<"simulator" | "fluidnc" | "grbl">(() => (localStorage.getItem("machine_kind") as "simulator" | "fluidnc" | "grbl" | null) ?? "simulator");
   const usbOk = hasWebSerial();
-  const wifiOk = wifiAllowed();
+  const direct = wifiAllowed();
+  const [bridge, setBridge] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (kind !== "fluidnc" || direct) return;
+    let live = true;
+    const check = () => bridgeStatus().then((v) => live && setBridge(v));
+    void check();
+    const t = window.setInterval(check, 3000);
+    return () => { live = false; clearInterval(t); };
+  }, [kind, direct]);
+  const wifiOk = direct || !!bridge;
   const pickKind = (k: "simulator" | "fluidnc" | "grbl") => { setKind(k); localStorage.setItem("machine_kind", k); };
   const connect = () => act(() => api.machine.connect(kind, kind === "fluidnc" ? host.trim() || undefined : undefined));
   const [step, setStep] = useState(0.1 * 10);
@@ -126,8 +136,10 @@ export function Machine() {
             <button role="radio" aria-checked={kind === "fluidnc"} className={kind === "fluidnc" ? "on" : ""} onClick={() => pickKind("fluidnc")}>FluidNC (Wi-Fi)</button>
             <button role="radio" aria-checked={kind === "grbl"} className={kind === "grbl" ? "on" : ""} onClick={() => pickKind("grbl")}>USB (GRBL / FluidNC)</button>
           </div>
-          {kind === "fluidnc" && !wifiOk && <p className="dim small">Browsers don't let a secure website reach a machine on your Wi-Fi. Plug the FluidNC board into this computer with a USB cable and choose <b>USB</b> — it works the same way.</p>}
-          {kind === "fluidnc" && wifiOk && <input className="input" style={{ width: "100%", marginTop: 10 }} value={host} placeholder="Address, e.g. fluidnc.local or 192.168.1.50" aria-label="Machine address" onChange={(e) => { setHost(e.target.value); localStorage.setItem("fluidnc_host", e.target.value); }} />}
+          {kind === "fluidnc" && !direct && (bridge
+            ? <p className="small" style={{ color: "var(--ok, #4caf50)" }}>● Wi-Fi bridge running (v{bridge}). Type your machine's address and tap Connect.</p>
+            : <p className="dim small">{bridge === undefined ? "Looking for the Wi-Fi bridge…" : <>To reach your machine over Wi-Fi, start the <b>CNC Studio Wi-Fi bridge</b> on this computer: open the “CNC Studio Wi-Fi Bridge” folder and double-click <b>Start Wi-Fi Bridge</b>, then leave its window open. Use Chrome or Edge, and allow access to your local network if the browser asks.</>}</p>)}
+          {kind === "fluidnc" && <input className="input" style={{ width: "100%", marginTop: 10 }} value={host} placeholder="Address, e.g. fluidnc.local or 192.168.1.50" aria-label="Machine address" onChange={(e) => { setHost(e.target.value); localStorage.setItem("fluidnc_host", e.target.value); }} />}
           {kind === "grbl" && (usbOk
             ? <p className="dim small">Tap Connect, then pick your machine in the list the browser shows. Works with GRBL, grblHAL and FluidNC boards. Close other senders (UGS, Candle, gSender) first — only one program can use the port. Jobs are streamed over USB, so keep this computer awake and this tab open while cutting.</p>
             : <p className="dim small">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</p>)}

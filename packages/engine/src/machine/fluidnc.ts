@@ -1,10 +1,21 @@
 // FluidNC over Wi-Fi: GRBL protocol over WebSocket (ws://host:81) + HTTP upload to the SD card.
-// Browsers only allow this from a page that is itself served over plain http (the app running locally): an https site can't
-// open ws:// connections to the local network. From the hosted app, connect FluidNC by USB instead (GrblSerialClient).
+// A page served over plain http (the app running locally) connects straight to the machine. A secure (https) page can't
+// open ws:// / http:// connections to the local network, so the hosted app goes through the CNC Studio Wi-Fi bridge,
+// a small program on the same computer that listens on 127.0.0.1 and relays to the machine (tools/wifi-bridge).
 import { Inbox, Lock, MachineClient, MachineError, collectReply, newStatus, parseStatusReport, type MachineStatus } from './base'
 
 const IGNORED = ['PING:', 'CURRENT_ID:', 'ACTIVE_ID:', 'currentID:', 'activeID:']
 export const wifiAllowed = () => typeof location === 'undefined' || location.protocol === 'http:'
+export const BRIDGE_URL = 'http://127.0.0.1:8765'
+/** Whether the Wi-Fi bridge is running on this computer (its version), or null. */
+export async function bridgeStatus(url = BRIDGE_URL): Promise<string | null> {
+  try {
+    const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1500) })
+    const j = await r.json()
+    return j?.app === 'cnc-studio-wifi-bridge' ? String(j.version) : null
+  } catch { return null }
+}
+const BRIDGE_MISSING = "The Wi-Fi bridge isn't running on this computer. Open the 'CNC Studio Wi-Fi Bridge' folder and double-click 'Start Wi-Fi Bridge', leave its window open, then tap Connect again."
 
 export class FluidNCClient extends MachineClient {
   override kind = 'fluidnc'
@@ -14,12 +25,13 @@ export class FluidNCClient extends MachineClient {
   private lock = new Lock()
   private waiters: (() => void)[] = []
 
-  constructor(public host: string, public wsPort = 81, public httpPort = 80, public uploadPath = '/upload', public sdDir = '/', public sdRunPrefix = '', public connectTimeoutMs = 5000) { super() }
+  constructor(public host: string, public wsPort = 81, public httpPort = 80, public uploadPath = '/upload', public sdDir = '/', public sdRunPrefix = '', public connectTimeoutMs = 5000, public bridge: string | null = wifiAllowed() ? null : BRIDGE_URL) { super() }
+  private wsUrl() { return this.bridge ? `${this.bridge.replace(/^http/, 'ws')}/ws?host=${encodeURIComponent(this.host)}&port=${this.wsPort}` : `ws://${this.host}:${this.wsPort}` }
 
   async connect() {
-    if (!wifiAllowed()) throw new MachineError("This page is secure (https), so the browser won't let it reach the machine over Wi-Fi. Plug the machine in by USB and choose USB instead.")
+    if (this.bridge && !(await bridgeStatus(this.bridge))) throw new MachineError(BRIDGE_MISSING)
     await new Promise<void>((res, rej) => {
-      const ws = new WebSocket(`ws://${this.host}:${this.wsPort}`)
+      const ws = new WebSocket(this.wsUrl())
       ws.binaryType = 'arraybuffer'
       const t = setTimeout(() => { ws.close(); rej(new MachineError(`Could not reach the machine at ${this.host}. Check it is on and on the same Wi-Fi.`)) }, this.connectTimeoutMs)
       ws.onopen = () => { clearTimeout(t); this.ws = ws; res() }
@@ -61,7 +73,8 @@ export class FluidNCClient extends MachineClient {
     form.append(`${this.sdDir.replace(/\/$/, '')}/${name}S`, String(new TextEncoder().encode(data).length))
     form.append('myfile', new Blob([data], { type: 'application/octet-stream' }), name)
     let r: Response
-    try { r = await fetch(`http://${this.host}:${this.httpPort}${this.uploadPath}`, { method: 'POST', body: form }) } catch (e) { throw new MachineError(`Upload to the machine failed: ${(e as Error).message}`) }
+    const url = this.bridge ? `${this.bridge}/upload?host=${encodeURIComponent(this.host)}&port=${this.httpPort}&path=${encodeURIComponent(this.uploadPath)}` : `http://${this.host}:${this.httpPort}${this.uploadPath}`
+    try { r = await fetch(url, { method: 'POST', body: form }) } catch (e) { throw new MachineError(`Upload to the machine failed: ${(e as Error).message}`) }
     if (r.status >= 300) throw new MachineError(`The machine rejected the upload (HTTP ${r.status}).`)
     return `${this.sdRunPrefix}${this.sdDir.replace(/\/$/, '')}/${name}`
   }

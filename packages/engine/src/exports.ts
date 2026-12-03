@@ -1,6 +1,6 @@
 // Exports: STL (mesh of the layered part), DXF and SVG (2D top view of outline and features).
 import earcut from 'earcut'
-import type { Polygon, Ring } from './geom'
+import { Region, type Polygon, type Ring } from './geom'
 import type { FullAnalysis } from './part'
 import type { Part } from './part'
 
@@ -23,10 +23,32 @@ function triangulate(p: Polygon, z: number, up: boolean, out: Tri[]) {
   }
 }
 
+/** The part's layers with its top outer edge chamfered: the 45°/30° bevel the V-bit cuts, as fine steps that follow the
+ *  slope (at distance d in from the edge the top is size·d/width below… down to size at the very edge). */
+export function chamferedLayers(part: Part): { z: number; region: Region }[] {
+  const ch = part.chamfer
+  if (!ch || ch.size <= 0 || ch.width <= 0) return part.layers
+  const T = Math.max(...part.layers.map(l => l.z))
+  const fp = part.footprint
+  const N = Math.min(24, Math.max(6, Math.ceil(ch.size / 0.25)))
+  const insets = Array.from({ length: N + 1 }, (_, k) => (k === 0 ? fp : fp.buffer(-(ch.width * k) / N, 24)))
+  const out: { z: number; region: Region }[] = []
+  for (const l of part.layers) {
+    if (l.z <= T - ch.size + 1e-6) { out.push(l); continue }
+    for (let k = 0; k < N; k++) {
+      const ring = l.region.intersection(insets[k]!.difference(insets[k + 1]!))
+      if (!ring.isEmpty) out.push({ z: Math.min(l.z, T - ch.size + (ch.size * (k + 1)) / N), region: ring })
+    }
+    const core = l.region.intersection(insets[N]!)
+    if (!core.isEmpty) out.push({ z: l.z, region: core })
+  }
+  return out
+}
+
 /** Triangles of the part: every layer as a prism from the bottom to its height (outer walls face outwards). */
 export function partTriangles(part: Part): Tri[] {
   const tris: Tri[] = []
-  for (const l of part.layers) {
+  for (const l of chamferedLayers(part)) {
     if (l.z <= 1e-6) continue
     for (const p of l.region.polygons()) {
       triangulate(p, l.z, true, tris)

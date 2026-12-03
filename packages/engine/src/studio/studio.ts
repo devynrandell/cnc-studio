@@ -1,6 +1,8 @@
 // The app's back end, running in the browser: what the Python server's routes did, over a pluggable store
 // (Kinotic entities in the app, memory in tests) and a compute service (a Web Worker in the app, direct calls in tests).
-import { Agent, describeSpec, newConvState, type ConvState } from '../agent'
+import { Agent, describeSpec, newConvState, type AgentReply, type ConvState } from '../agent'
+import { AiError, ClaudeAI, DEFAULT_AI_MODEL, type FetchLike } from '../ai'
+import { validateModel } from '../cad'
 import { geometryKey, starterModel, type CadModel } from '../cad'
 import { convertPost } from '../cam/post'
 import { computeFeeds } from '../feeds'
@@ -43,6 +45,9 @@ export interface StudioStore {
   deleteJob(id: string): Promise<void>
   getLibrary(): Promise<LibraryData | null>
   putLibrary(d: LibraryData): Promise<void>
+  /** Small per-person settings (the AI assistant's key and model). */
+  getSettings(): Promise<Record<string, any>>
+  putSettings(s: Record<string, any>): Promise<void>
 }
 
 export class MemoryStore implements StudioStore {
@@ -58,6 +63,9 @@ export class MemoryStore implements StudioStore {
   async deleteJob(id: string) { this.j.delete(id) }
   async getLibrary() { return this.lib ? this.c(this.lib) : null }
   async putLibrary(d: LibraryData) { this.lib = this.c(d) }
+  settings: Record<string, any> = {}
+  async getSettings() { return this.c(this.settings) }
+  async putSettings(x: Record<string, any>) { this.settings = this.c(x) }
 }
 
 /** Errors the UI shows as they are (status like the old HTTP codes; refused = a safety refusal). */
@@ -99,8 +107,40 @@ export class Studio {
   private files = new Map<string, { key: string; urls: Record<string, string> }>()
   private ready: Promise<void>
 
-  constructor(public store: StudioStore, public compute: ComputeApi = directCompute, public urls: UrlMaker = dataUrls, public simSpeed = 1) {
-    this.ready = (async () => { const d = await store.getLibrary(); if (d) this.setLib(Library.fromJSON(d)) })()
+  ai: ClaudeAI | null = null
+  private aiInfo: { model: string; hint: string } | null = null
+
+  constructor(public store: StudioStore, public compute: ComputeApi = directCompute, public urls: UrlMaker = dataUrls, public simSpeed = 1, public aiFetch?: FetchLike) {
+    this.ready = (async () => {
+      const d = await store.getLibrary()
+      if (d) this.setLib(Library.fromJSON(d))
+      const st = await store.getSettings().catch(() => ({} as Record<string, any>))
+      if (st.ai_key) this.useAi(st.ai_key, st.ai_model)
+    })()
+  }
+  private useAi(key: string | null, model?: string | null) {
+    if (!key) { this.ai = null; this.aiInfo = null; return }
+    const m = model || DEFAULT_AI_MODEL
+    this.ai = new ClaudeAI(key, m, this.aiFetch)
+    this.aiInfo = { model: m, hint: key.length > 8 ? '…' + key.slice(-4) : '…' }
+  }
+
+  // -------------------------------------------------------------------------------------------- AI assistant settings
+  aiSettings() { return this.run(async () => ({ configured: !!this.ai, model: this.aiInfo?.model ?? DEFAULT_AI_MODEL, key_hint: this.aiInfo?.hint ?? null })) }
+  /** Save (after checking it works) or remove the person's AI key. It is kept in their own account only. */
+  setAi(b: { key?: string | null; model?: string | null }) {
+    return this.run(async () => {
+      const st = await this.store.getSettings().catch(() => ({} as Record<string, any>))
+      const key = (b.key ?? '').trim()
+      if (!key) { delete st.ai_key; delete st.ai_model; await this.store.putSettings(st); this.useAi(null); return this.aiSettings() }
+      if (!/^sk-[A-Za-z0-9_\-]{20,}$/.test(key)) throw new StudioError(422, "That doesn't look like an Anthropic API key (they start with 'sk-').")
+      const model = (b.model || DEFAULT_AI_MODEL).trim()
+      try { await new ClaudeAI(key, model, this.aiFetch).check() } catch (e) { throw new StudioError(422, (e as Error).message) }
+      st.ai_key = key; st.ai_model = model
+      await this.store.putSettings(st)
+      this.useAi(key, model)
+      return this.aiSettings()
+    })
   }
   private setLib(l: Library) { this.lib = l; this.agent = new Agent(l); setMaxThrough(l.maxThroughMm()); if (this.machine) this.machine.profile = l.machine }
   private async saveLib() { setMaxThrough(this.lib.maxThroughMm()); await this.store.putLibrary(this.lib.toJSON()) }
@@ -178,7 +218,7 @@ export class Studio {
 
   // -------------------------------------------------------------------------------------------- health / chat / templates
   health() {
-    return Promise.resolve({ status: 'ok', version: VERSION, provider: { name: 'offline', label: 'Offline helper' as const, model: null },
+    return Promise.resolve({ status: 'ok', version: VERSION, provider: this.ai ? { name: 'anthropic', label: 'AI' as const, model: this.aiInfo?.model ?? null } : { name: 'offline', label: 'Offline helper' as const, model: null },
       machine: { mode: this.machineMode, connected: !!this.machine }, frontend: true, stt: false })
   }
 
@@ -187,14 +227,52 @@ export class Studio {
       if (!b.message && !(b.answers && Object.keys(b.answers).length)) throw new StudioError(422, 'Say what you want to make, or answer a question.')
       const p = b.project_id ? await this.proj(b.project_id) : this.newProject()
       const state = p.state ?? newConvState()
-      const r = this.agent.turn(state, b.message ?? null, b.answers ?? {})
+      let pre = null, aiProblem: string | null = null
+      if (this.ai && b.message) {
+        try { pre = await this.ai.interpret(b.message, state.spec, state.pending.map(q => q.field), state.history) } catch (e) { aiProblem = (e as Error).message }
+      }
+      let r: AgentReply = this.agent.turn(state, b.message ?? null, b.answers ?? {}, { pre, deferCustom: !!this.ai && !aiProblem })
+      if (r.needs_cad) r = await this.aiCustomPart(state)
+      if (aiProblem) r.reply = `(${aiProblem} The offline helper answered instead.) ` + r.reply
+      const last = state.history[state.history.length - 1]
+      if (last?.role === 'assistant') last.text = r.reply
+      r.spec = state.spec
       const d = r.built ? await this.compute.designFromSpec(r.built.spec, this.libData()) : null
       this.saveDesign(p, state, d)
       await this.put(p)
       const files = await this.projectFiles(p)
       return { project_id: p.id, reply: r.reply, status: r.status, questions: r.questions, spec: r.spec, summary: r.summary || p.params?.summary || '',
-        dimensions: d ? d.dims : null, changes: r.changes, used_fallback: r.used_fallback, warnings: d ? d.warnings : [], provider: 'Offline helper', files: d ? files : {} }
+        dimensions: d ? d.dims : null, changes: r.changes, used_fallback: r.used_fallback, warnings: d ? d.warnings : [], provider: this.ai && !aiProblem ? 'AI' : 'Offline helper', files: d ? files : {} }
     })
+  }
+
+  /** A free-form part: the AI drafts a CAD model; it is compiled and checked like any other, with up to 3 tries. */
+  private async aiCustomPart(state: ConvState): Promise<AgentReply> {
+    const spec = state.spec!
+    const feedback: string[] = []
+    let prev: CadModel | null = null
+    for (let k = 0; k < 3 && this.ai; k++) {
+      let draft
+      try { draft = await this.ai.writeCad(spec, feedback, prev) } catch (e) { if (e instanceof AiError) { feedback.push(e.message); break } throw e }
+      prev = draft.model
+      const problems = validateModel(draft.model)
+      if (problems.length) { feedback.push(...problems); continue }
+      state.spec = { ...spec, cad: draft.model as any }
+      let r: AgentReply
+      try { r = this.agent.generate(state, { deferCustom: true }) } catch (e) { feedback.push((e as Error).message); state.spec = spec; continue }
+      if (r.built) {
+        r.reply = `Here is your ${draft.summary || 'part'}${draft.summary.endsWith('.') ? '' : '.'}` + (r.built.design.notes.length ? ' ' + r.built.design.notes.join(' ') : '') +
+          ' You can fine-tune it in the CAD workspace.'
+        r.summary = draft.summary || r.summary
+        return r
+      }
+      feedback.push(r.reply); state.spec = spec
+    }
+    // couldn't make it: a simple plate, like the offline helper, and say why
+    state.spec = { ...spec, cad: null }
+    const r = this.agent.generate(state)
+    r.reply = "I couldn't design that shape safely" + (feedback.length ? ` (${feedback[feedback.length - 1]})` : '') + ', so I made a simple plate to start from. ' + r.reply.replace(/^I couldn't make exactly that shape with the offline helper, so I made a simple plate instead\. /, '')
+    return r
   }
 
   templates() {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { AiSettings } from "../components/AiSettings";
 import type { ChatResponse, Question } from "../api/types";
 import { useSpeech } from "../hooks/useSpeech";
 import { useApp } from "../state";
@@ -84,7 +85,7 @@ export function Talk() {
         {welcome && (
           <div className="bubble bot">
             Hi! Tell me what you'd like to make, for example <b>"a 6-inch wooden coaster with the initials DR"</b>.
-            {health?.provider.label === "Offline helper" && <div className="dim small" style={{ marginTop: 6 }}>Offline helper: I understand coasters, signs (round or rectangular), cutting boards, trays, boxes and shelf brackets.</div>}
+            {health?.provider.label === "Offline helper" && <div className="dim small" style={{ marginTop: 6 }}>Offline helper: I understand coasters, signs (round or rectangular), cutting boards, trays, boxes and shelf brackets. <AiSettings compact /></div>}
           </div>
         )}
         {msgs.map((m) => <div key={m.id} className={`bubble ${m.role}${m.error ? " err" : ""}`}>{m.text}</div>)}
