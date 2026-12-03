@@ -1,0 +1,25 @@
+import { expect, test } from 'bun:test'
+import { Region, unreachableArea } from '../src/geom'
+
+test('basic region ops', () => {
+  const sq = Region.rect(0, 0, 100, 50)
+  expect(sq.area).toBeCloseTo(5000, 3)
+  const hole = Region.circle(50, 25, 10)
+  const r = sq.difference(hole)
+  expect(r.area).toBeCloseTo(5000 - Math.PI * 100, 0)
+  const polys = r.polygons()
+  expect(polys.length).toBe(1)
+  expect(polys[0]!.holes.length).toBe(1)
+  expect(r.containsPoint([50, 25])).toBe(false)
+  expect(r.containsPoint([5, 5])).toBe(true)
+  const inset = sq.buffer(-5)
+  expect(inset.area).toBeCloseTo(90 * 40, 1)
+  const out = sq.buffer(5)
+  expect(out.area).toBeCloseTo(5000 + 300 * 5 + Math.PI * 25, 0)
+  expect(sq.containsLine([[1, 1], [99, 49]])).toBe(true)
+  expect(r.containsLine([[1, 25], [99, 25]])).toBe(false)
+  expect(unreachableArea(sq, 3)).toBeCloseTo(4 * (9 - Math.PI * 9 / 4), 0)
+  const st = Region.strokes([[[0, 0], [10, 0]]], 1)
+  expect(st.area).toBeCloseTo(20 + Math.PI, 1)
+  expect(r.centroid[0]).toBeCloseTo(50, 3)
+})

@@ -1,0 +1,143 @@
+{
+  "type": "object",
+  "name": "CncProject",
+  "namespace": "cnc-studio",
+  "decorators": [
+    {
+      "type": "Entity",
+      "multiTenancyType": 1,
+      "entityType": 0
+    }
+  ],
+  "properties": [
+    {
+      "name": "id",
+      "decorators": [
+        {
+          "type": "Id"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "tenantId",
+      "decorators": [
+        {
+          "type": "TenantIdDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "name",
+      "decorators": [
+        {
+          "type": "Text"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "created",
+      "type": {
+        "type": "int"
+      }
+    },
+    {
+      "name": "updated",
+      "type": {
+        "type": "int"
+      }
+    },
+    {
+      "name": "objectType",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "material",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "status",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "specJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "stateJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "paramsJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "conversationJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "thumbnail",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "reliefJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    }
+  ]
+}

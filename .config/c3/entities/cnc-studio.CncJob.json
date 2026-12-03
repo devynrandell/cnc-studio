@@ -1,0 +1,137 @@
+{
+  "type": "object",
+  "name": "CncJob",
+  "namespace": "cnc-studio",
+  "decorators": [
+    {
+      "type": "Entity",
+      "multiTenancyType": 1,
+      "entityType": 0
+    }
+  ],
+  "properties": [
+    {
+      "name": "id",
+      "decorators": [
+        {
+          "type": "Id"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "tenantId",
+      "decorators": [
+        {
+          "type": "TenantIdDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "projectId",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "created",
+      "type": {
+        "type": "int"
+      }
+    },
+    {
+      "name": "kind",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "status",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "ok",
+      "type": {
+        "type": "boolean"
+      }
+    },
+    {
+      "name": "files",
+      "type": {
+        "type": "array",
+        "contains": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "name": "material",
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "estTimeS",
+      "type": {
+        "type": "int"
+      }
+    },
+    {
+      "name": "finished",
+      "type": {
+        "type": "int"
+      }
+    },
+    {
+      "name": "notes",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "reportJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "gcodeJson",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "preview",
+      "decorators": [
+        {
+          "type": "NotIndexedDecorator"
+        }
+      ],
+      "type": {
+        "type": "string"
+      }
+    }
+  ]
+}

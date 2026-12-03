@@ -1,0 +1,573 @@
+// The app's back end, running in the browser: what the Python server's routes did, over a pluggable store
+// (Kinotic entities in the app, memory in tests) and a compute service (a Web Worker in the app, direct calls in tests).
+import { Agent, describeSpec, newConvState, type ConvState } from '../agent'
+import { geometryKey, starterModel, type CadModel } from '../cad'
+import { convertPost } from '../cam/post'
+import { computeFeeds } from '../feeds'
+import { parseGcode } from '../gcode'
+import { toolpathJson } from '../jobs'
+import { Library, type LibraryData, type MachineProfile, type Material, type Tool } from '../library'
+import {
+  FluidNCClient, GrblSerialClient, MachineController, MachineError, MachineRefused, SimulatedMachine, fromBoard, placementToJSON, requestSerialPort,
+  type MachineStatus, type SerialLike,
+} from '../machine'
+import { importDrawing } from '../importer'
+import { bytesToB64 } from '../png'
+import { cleanupStrokes, cleanSvg } from '../sketch'
+import { TEMPLATES, newSpec, setMaxThrough, type Spec } from '../templates'
+import { EngineError } from '../util'
+import { fmtDual } from '../units'
+import { COMPUTE, type CamBody, type ComputeApi, type DesignOut, type Dims, type ReliefJSON } from './compute'
+import type { RGBA } from '../image'
+
+export const VERSION = '2.0.0-kinotic'
+
+// ------------------------------------------------------------------------------------------------ records & store
+export interface ProjectRec {
+  id: string; name: string; created: number; updated: number; object_type: string | null; material: string | null; status: string
+  spec: Spec | null; state: ConvState | null; params: { dims?: Dims; summary?: string; warnings?: string[] } | null
+  conversation: { role: 'user' | 'assistant'; text: string }[] | null; thumbnail: string | null; relief: ReliefJSON | null
+}
+export interface JobRec {
+  id: string; project_id: string | null; created: number; kind: 'plan' | 'run'; status: string; ok: boolean | null; files: string[]; material: string | null
+  est_time_s: number | null; finished: number | null; notes: string | null; report: any; checks: any; gcode: Record<string, string>; preview: string | null
+}
+export interface StudioStore {
+  listProjects(): Promise<ProjectRec[]>
+  getProject(id: string): Promise<ProjectRec | null>
+  putProject(p: ProjectRec): Promise<void>
+  deleteProject(id: string): Promise<void>
+  listJobs(projectId?: string | null): Promise<JobRec[]>
+  getJob(id: string): Promise<JobRec | null>
+  putJob(j: JobRec): Promise<void>
+  deleteJob(id: string): Promise<void>
+  getLibrary(): Promise<LibraryData | null>
+  putLibrary(d: LibraryData): Promise<void>
+}
+
+export class MemoryStore implements StudioStore {
+  p = new Map<string, ProjectRec>(); j = new Map<string, JobRec>(); lib: LibraryData | null = null
+  private c = <T>(x: T): T => structuredClone(x)
+  async listProjects() { return [...this.p.values()].map(this.c) }
+  async getProject(id: string) { const v = this.p.get(id); return v ? this.c(v) : null }
+  async putProject(x: ProjectRec) { this.p.set(x.id, this.c(x)) }
+  async deleteProject(id: string) { this.p.delete(id) }
+  async listJobs(pid?: string | null) { return [...this.j.values()].filter(x => !pid || x.project_id === pid).map(this.c) }
+  async getJob(id: string) { const v = this.j.get(id); return v ? this.c(v) : null }
+  async putJob(x: JobRec) { this.j.set(x.id, this.c(x)) }
+  async deleteJob(id: string) { this.j.delete(id) }
+  async getLibrary() { return this.lib ? this.c(this.lib) : null }
+  async putLibrary(d: LibraryData) { this.lib = this.c(d) }
+}
+
+/** Errors the UI shows as they are (status like the old HTTP codes; refused = a safety refusal). */
+export class StudioError extends Error {
+  constructor(public status: number, msg: string, public refused = false) { super(msg); this.name = 'StudioError' }
+}
+export function toStudioError(e: unknown): StudioError {
+  if (e instanceof StudioError) return e
+  if (e instanceof MachineRefused) return new StudioError(409, e.message, true)
+  if (e instanceof MachineError) return new StudioError(502, e.message)
+  if (e instanceof EngineError) return new StudioError(422, e.message)
+  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
+  return new StudioError(500, e instanceof Error ? e.message : String(e))
+}
+
+/** Direct (same-thread) compute, for tests and as a fallback. */
+export const directCompute: ComputeApi = Object.fromEntries(Object.entries(COMPUTE).map(([k, f]) => [k, async (...a: any[]) => (f as any)(...a)])) as any
+
+export interface UrlMaker { make(data: ArrayBuffer | Uint8Array | string, mime: string): string; revoke(url: string): void }
+export const dataUrls: UrlMaker = {
+  make: (d, mime) => `data:${mime};base64,` + (typeof d === 'string' ? btoa(unescape(encodeURIComponent(d))) : bytesToB64(d instanceof Uint8Array ? d : new Uint8Array(d))),
+  revoke: () => {},
+}
+
+const uid = () => (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, '').slice(0, 10)
+const now = () => Date.now() / 1000
+const pngUrl = (b: Uint8Array) => 'data:image/png;base64,' + bytesToB64(b)
+
+export type ConnectKind = 'simulator' | 'fluidnc' | 'grbl'
+export interface ConnectOpts { host?: string; ws_port?: number; http_port?: number; port?: SerialLike; baud?: number }
+
+// ------------------------------------------------------------------------------------------------ the studio
+export class Studio {
+  lib = new Library()
+  agent = new Agent(this.lib)
+  machine: MachineController | null = null
+  machineMode: 'none' | ConnectKind = 'none'
+  runJobId: string | null = null
+  private files = new Map<string, { key: string; urls: Record<string, string> }>()
+  private ready: Promise<void>
+
+  constructor(public store: StudioStore, public compute: ComputeApi = directCompute, public urls: UrlMaker = dataUrls, public simSpeed = 1) {
+    this.ready = (async () => { const d = await store.getLibrary(); if (d) this.setLib(Library.fromJSON(d)) })()
+  }
+  private setLib(l: Library) { this.lib = l; this.agent = new Agent(l); setMaxThrough(l.maxThroughMm()); if (this.machine) this.machine.profile = l.machine }
+  private async saveLib() { setMaxThrough(this.lib.maxThroughMm()); await this.store.putLibrary(this.lib.toJSON()) }
+  private libData() { return this.lib.toJSON() }
+
+  /** Run a call, turning engine errors into StudioErrors. */
+  private async run<T>(f: () => Promise<T>): Promise<T> { await this.ready; try { return await f() } catch (e) { throw toStudioError(e) } }
+
+  // -------------------------------------------------------------------------------------------- helpers
+  private async proj(id: string) { const p = await this.store.getProject(id); if (!p) throw new StudioError(404, 'Project not found.'); return p }
+  private async job(id: string) { const j = await this.store.getJob(id); if (!j) throw new StudioError(404, 'Job not found.'); return j }
+  private newProject(name = 'Untitled project'): ProjectRec {
+    const t = now()
+    return { id: uid(), name, created: t, updated: t, object_type: null, material: null, status: 'new', spec: null, state: null, params: null, conversation: null, thumbnail: null, relief: null }
+  }
+  private async put(p: ProjectRec) { p.updated = now(); await this.store.putProject(p); return p }
+
+  /** File URLs for a project's model (rebuilt from its spec, cached until the project changes). */
+  private async projectFiles(p: ProjectRec): Promise<Record<string, string>> {
+    if (!p.spec || !['designed', 'planned', 'blocked'].includes(p.status)) return {}
+    const key = `${p.updated}`
+    const hit = this.files.get(p.id)
+    if (hit?.key === key) return hit.urls
+    if (hit) Object.values(hit.urls).forEach(u => this.urls.revoke(u))
+    let urls: Record<string, string> = {}
+    try {
+      if (p.relief) {
+        const f = await this.compute.reliefFiles(p.relief)
+        urls = { stl: this.urls.make(f.stl, 'model/stl') }
+      } else {
+        const d = await this.compute.designFromSpec(p.spec, this.libData())
+        urls = { stl: this.urls.make(d.stl, 'model/stl'), dxf: this.urls.make(d.dxf, 'application/dxf'), svg: this.urls.make(d.svg, 'image/svg+xml') }
+      }
+    } catch { urls = {} }
+    this.files.set(p.id, { key, urls })
+    return urls
+  }
+
+  private async publicProject(p: ProjectRec, full = true) {
+    const out: any = { id: p.id, name: p.name, created: p.created, updated: p.updated, object_type: p.object_type, material: p.material, status: p.status, thumbnail_url: p.thumbnail }
+    if (full) {
+      out.spec = p.spec ?? {}; out.params = p.params; out.conversation = p.conversation ?? []
+      out.files = await this.projectFiles(p)
+      const jobs = (await this.store.listJobs(p.id)).sort((a, b) => b.created - a.created).slice(0, 5)
+      const j = jobs.find(x => x.kind === 'plan')
+      out.latest_job = j ? this.jobBrief(j) : null
+    }
+    return out
+  }
+  private jobBrief(j: JobRec) {
+    const { id, project_id, created, kind, status, ok, files, material, est_time_s, finished, notes } = j
+    return { id, project_id, created, kind, status, ok, files, material, est_time_s, finished, notes }
+  }
+
+  private saveDesign(p: ProjectRec, state: ConvState, d: DesignOut | null) {
+    p.state = state; p.conversation = state.history
+    if (state.spec) { p.spec = state.spec; p.object_type = state.spec.object_type; p.material = state.spec.material ?? null }
+    if (d) {
+      p.params = { dims: d.dims, summary: d.summary, warnings: d.warnings }
+      p.status = 'designed'
+      if (p.name === 'Untitled project') {
+        const s = d.spec
+        p.name = (TEMPLATES[s.object_type]?.label ?? 'Part') + (s.text ? ` - ${s.text}` : '')
+      }
+    }
+  }
+
+  private async finishDesign(p: ProjectRec, spec: Spec) {
+    const d = await this.compute.designFromSpec(spec, this.libData())
+    const state: ConvState = { ...newConvState(), spec: spec.object_type === 'custom' ? d.spec : spec, generated: true, history: [{ role: 'assistant', text: `Here is your ${describeSpec(d.spec)}.` }] }
+    this.saveDesign(p, state, d)
+    p.relief = null
+    return d
+  }
+
+  // -------------------------------------------------------------------------------------------- health / chat / templates
+  health() {
+    return Promise.resolve({ status: 'ok', version: VERSION, provider: { name: 'offline', label: 'Offline helper' as const, model: null },
+      machine: { mode: this.machineMode, connected: !!this.machine }, frontend: true, stt: false })
+  }
+
+  chat(b: { project_id?: string | null; message?: string | null; answers?: Record<string, unknown> }) {
+    return this.run(async () => {
+      if (!b.message && !(b.answers && Object.keys(b.answers).length)) throw new StudioError(422, 'Say what you want to make, or answer a question.')
+      const p = b.project_id ? await this.proj(b.project_id) : this.newProject()
+      const state = p.state ?? newConvState()
+      const r = this.agent.turn(state, b.message ?? null, b.answers ?? {})
+      const d = r.built ? await this.compute.designFromSpec(r.built.spec, this.libData()) : null
+      this.saveDesign(p, state, d)
+      await this.put(p)
+      const files = await this.projectFiles(p)
+      return { project_id: p.id, reply: r.reply, status: r.status, questions: r.questions, spec: r.spec, summary: r.summary || p.params?.summary || '',
+        dimensions: d ? d.dims : null, changes: r.changes, used_fallback: r.used_fallback, warnings: d ? d.warnings : [], provider: 'Offline helper', files: d ? files : {} }
+    })
+  }
+
+  templates() {
+    return Promise.resolve(Object.values(TEMPLATES).filter(t => t.key !== 'cutout').map(t => ({ key: t.key, label: t.label, blurb: t.blurb, defaults: t.defaults, ask: t.ask, params: t.params })))
+  }
+
+  projectFromTemplate(key: string, params: Record<string, unknown> = {}) {
+    return this.run(async () => {
+      if (!TEMPLATES[key] || key === 'cutout') throw new StudioError(404, 'Unknown template.')
+      const spec = newSpec({ ...(params as Partial<Spec>), object_type: key as Spec['object_type'], provenance: { object_type: 'user' } })
+      spec.material = spec.material || 'hardwood'
+      const p = this.newProject()
+      await this.finishDesign(p, spec)
+      await this.put(p)
+      return this.publicProject(p)
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- projects
+  projects(q?: string) {
+    return this.run(async () => {
+      let ps = (await this.store.listProjects()).sort((a, b) => b.updated - a.updated)
+      if (q) ps = ps.filter(p => p.name.toLowerCase().includes(q.toLowerCase()))
+      return Promise.all(ps.map(p => this.publicProject(p, false)))
+    })
+  }
+  project(id: string) { return this.run(async () => this.publicProject(await this.proj(id))) }
+  createProject(name = 'Untitled project') { return this.run(async () => this.publicProject(await this.put(this.newProject(name)))) }
+
+  patchProject(id: string, b: { name?: string; params?: Record<string, unknown> }) {
+    return this.run(async () => {
+      const p = await this.proj(id)
+      if (b.name) p.name = b.name.slice(0, 120)
+      if (b.params) {
+        const state = p.state ?? newConvState()
+        if (!state.spec) throw new StudioError(409, 'This project has no design yet.')
+        const allowed = new Set(Object.keys(newSpec()).concat(['title', 'material', 'material_label', 'thickness_mm', 'shape', 'diameter_mm', 'width_mm', 'length_mm', 'corner_radius_mm',
+          'wall_mm', 'floor_mm', 'text', 'text_height_mm', 'text_depth_mm', 'text_style', 'hanging_holes', 'hole_diameter_mm', 'arm_mm', 'sketch_mode', 'sketch_depth_mm',
+          'line_width_mm', 'juice_groove', 'groove_width_mm', 'groove_depth_mm', 'groove_inset_mm', 'description']))
+        const bad = Object.keys(b.params).filter(k => !allowed.has(k) || k === 'provenance' || k === 'object_type')
+        if (bad.length) throw new StudioError(422, `Unknown setting: ${bad.join(', ')}`)
+        if (state.spec.relief && p.relief) {
+          if (Object.keys(b.params).some(k => k !== 'thickness_mm')) throw new StudioError(422, 'A 3D carving can only change its board thickness here. Make a new one from the picture to change the rest.')
+          const t = Number(b.params.thickness_mm)
+          if (!(p.relief.max_depth + 2 <= t && t <= 60)) throw new StudioError(422, `The board must be at least ${(p.relief.max_depth + 2).toFixed(1)} mm thick for this carving.`)
+          const f = await this.compute.reliefFiles(p.relief, t)
+          this.reliefProject(p, f.relief, { ...state.spec, thickness_mm: t }, pngUrl(f.thumbnail))
+        } else {
+          const spec = { ...state.spec, ...b.params } as Spec
+          const d = await this.compute.designFromSpec(spec, this.libData())
+          state.spec = spec; state.generated = true
+          this.saveDesign(p, state, d)
+        }
+      }
+      await this.put(p)
+      return this.publicProject(p)
+    })
+  }
+
+  duplicateProject(id: string) {
+    return this.run(async () => {
+      const src = await this.proj(id)
+      const p = { ...structuredClone(src), ...this.newProject(`${src.name} (copy)`) }
+      Object.assign(p, { object_type: src.object_type, material: src.material, spec: src.spec, params: src.params, conversation: src.conversation, state: src.state,
+        status: src.status === 'new' ? 'new' : 'designed', thumbnail: src.thumbnail, relief: src.relief })
+      await this.put(p)
+      return this.publicProject(p)
+    })
+  }
+
+  deleteProject(id: string) {
+    return this.run(async () => {
+      await this.proj(id)
+      for (const j of await this.store.listJobs(id)) await this.store.deleteJob(j.id)
+      await this.store.deleteProject(id)
+      const hit = this.files.get(id)
+      if (hit) Object.values(hit.urls).forEach(u => this.urls.revoke(u))
+      this.files.delete(id)
+      return { deleted: id }
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- CAD
+  newCad(b: { name?: string; model?: CadModel } = {}) {
+    return this.run(async () => {
+      const p = this.newProject(b.name || 'CAD part')
+      await this.buildCad(p, b.model ?? starterModel())
+      await this.put(p)
+      return this.publicProject(p)
+    })
+  }
+  private async buildCad(p: ProjectRec, model: CadModel) {
+    const d = await this.compute.cadDesign(model, this.libData())
+    const state: ConvState = { ...newConvState(), spec: d.spec, generated: true, history: [{ role: 'assistant', text: `Built your ${d.summary}.` }] }
+    this.saveDesign(p, state, d)
+    p.params = { dims: d.dims, summary: d.summary, warnings: d.warnings }
+    p.relief = null
+  }
+  saveCad(id: string, model: CadModel) {
+    return this.run(async () => {
+      const p = await this.proj(id)
+      const old = p.spec?.cad as CadModel | undefined
+      if (old && p.status !== 'new' && geometryKey(old) === geometryKey(model)) {
+        // only the measurements changed: store them, no rebuild (and keep the cached files)
+        p.spec = { ...p.spec!, cad: model as any }
+        if (p.state?.spec) p.state.spec = p.spec
+        const hit = this.files.get(p.id)
+        await this.put(p)
+        if (hit) hit.key = `${p.updated}`
+        return this.publicProject(p)
+      }
+      await this.buildCad(p, model)
+      await this.put(p)
+      return this.publicProject(p)
+    })
+  }
+  cadImport(data: Uint8Array | string, filename: string, unit?: string | null) { return this.run(async () => importDrawing(data, filename, unit || null)) }
+  cadPreview(model: CadModel) { return this.run(() => this.compute.cadPreview(model)) }
+
+  // -------------------------------------------------------------------------------------------- CAM
+  cam(id: string, body: CamBody = {}, onProgress?: (f: number, what: string) => void) {
+    return this.run(async () => {
+      const p = await this.proj(id)
+      const state = p.state ?? newConvState()
+      if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
+      const material = body.material || state.spec.material || 'hardwood'
+      const job: JobRec = { id: uid(), project_id: id, created: now(), kind: 'plan', status: 'planning', ok: null, files: [], material, est_time_s: null, finished: null,
+        notes: null, report: null, checks: null, gcode: {}, preview: null }
+      await this.store.putJob(job)
+      let out
+      try {
+        out = await this.compute.runCam({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() },
+          ...(onProgress ? [onProgress] as const : []))
+      } catch (e) { job.status = 'failed'; await this.store.putJob(job); throw e }
+      const r = out.report
+      Object.assign(job, { status: out.ok ? 'ready' : 'blocked', ok: out.ok, files: r.files, checks: r.checks, report: r, est_time_s: r.est_time_s, notes: out.summary,
+        gcode: out.gcode, preview: pngUrl(out.preview) })
+      await this.store.putJob(job)
+      // drop older plans of this project so storage doesn't grow without end (runs are kept)
+      const old = (await this.store.listJobs(id)).filter(j => j.kind === 'plan' && j.id !== job.id).sort((a, b) => b.created - a.created).slice(2)
+      for (const j of old) await this.store.deleteJob(j.id)
+      if (!state.spec.relief) p.thumbnail = pngUrl(out.thumbnail)
+      p.status = out.ok ? 'planned' : 'blocked'
+      if (material !== state.spec.material) { state.spec.material = material; p.state = state; p.spec = state.spec; p.material = material }
+      await this.put(p)
+      const res: any = {
+        job_id: job.id, project_id: id, ok: out.ok, summary: out.summary, blocking_reasons: out.blocking_reasons, warnings: out.warnings, est_time_s: r.est_time_s,
+        bits: r.programs.length, stock_mm: r.stock_mm, material, programs: [], check_counts: { n_pass: r.summary.n_pass, n_warn: r.summary.n_warn, n_fail: r.summary.n_fail },
+        design_match: r.design_match, preview_url: job.preview, toolpath_url: `studio:toolpath/${job.id}`, operations: r.operations,
+        ...(state.spec.relief ? { relief: true } : {}),
+      }
+      for (const pr of r.programs) res.programs.push({ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') })
+      if (body.include_toolpath) res.toolpath = await this.toolpath(res.toolpath_url)
+      return res
+    })
+  }
+
+  jobs(projectId?: string) {
+    return this.run(async () => (await this.store.listJobs(projectId)).sort((a, b) => b.created - a.created).slice(0, 200).map(j => this.jobBrief(j)))
+  }
+  getJob(id: string) { return this.run(async () => { const j = await this.job(id); const { gcode, ...rest } = j; void gcode; return rest }) }
+  toolpath(url: string) {
+    return this.run(async () => {
+      const m = /^studio:toolpath\/(\w+)$/.exec(url)
+      if (!m) throw new StudioError(404, 'No toolpath for this job.')
+      const j = await this.job(m[1]!)
+      const files = j.files.filter(f => f.endsWith('.nc'))
+      if (!files.length || !j.report) throw new StudioError(404, 'No toolpath for this job.')
+      const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '')] as [string, string, ReturnType<typeof parseGcode>])
+      return toolpathJson(parsed, this.lib.machine, j.report.stock_mm)
+    })
+  }
+  /** A job's G-code, optionally converted to another controller's dialect. */
+  gcode(jobId: string, file: string, post = 'grbl') {
+    return this.run(async () => {
+      const j = await this.job(jobId)
+      const text = j.gcode[file]
+      if (text === undefined) throw new StudioError(404, 'File not found.')
+      if (post === 'grbl') return { name: file, text }
+      const m = /^(\d+)_/.exec(file)
+      return { name: file.replace(/\.nc$/, `_${post}.${post === 'linuxcnc' ? 'ngc' : 'tap'}`), text: convertPost(text, post, m ? Number(m[1]) : 1) }
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- sketch / photo / relief
+  private async designFromPaths(paths: Spec['sketch_paths'], mode: string, thickness: number, depth: number | null | undefined, material: string | null | undefined, name: string, projectId?: string | null) {
+    const spec = newSpec({ object_type: 'cutout', sketch_mode: mode as any, sketch_paths: paths, thickness_mm: thickness, sketch_depth_mm: depth ?? null, material: material || 'hardwood', provenance: { object_type: 'user' } })
+    const p = projectId ? await this.proj(projectId) : this.newProject(name)
+    await this.finishDesign(p, spec)
+    await this.put(p)
+    return p
+  }
+
+  sketch(b: { strokes: number[][][]; y_down?: boolean; symmetry?: string | null; mode: string; thickness_mm?: number; depth_mm?: number | null; material?: string | null; create?: boolean; project_id?: string | null; name?: string }) {
+    return this.run(async () => {
+      if (!['cutout', 'engrave', 'pocket'].includes(b.mode)) throw new StudioError(422, 'Mode must be cutout, engrave or pocket.')
+      const res = cleanupStrokes(b.strokes, { y_down: b.y_down, symmetry: (b.symmetry as any) ?? null })
+      if (!res.paths.length) throw new StudioError(422, res.notes.join(' '))
+      const out: any = { paths: res.paths, notes: res.notes, svg: cleanSvg(res), bounds: res.bounds }
+      if (b.create ?? true) out.project = await this.publicProject(await this.designFromPaths(res.paths, b.mode, b.thickness_mm ?? 12.7, b.depth_mm, b.material, b.name ?? 'My drawing', b.project_id))
+      return out
+    })
+  }
+
+  photo(img: RGBA, f: { size_mm?: number; mode?: string; thickness_mm?: number; depth_mm?: number | null; material?: string | null; invert?: boolean | null; threshold?: number | null; create?: boolean; project_id?: string | null; name?: string }) {
+    return this.run(async () => {
+      const mode = (f.mode ?? 'outline') as 'outline' | 'filled', size = f.size_mm ?? 150
+      if (!['outline', 'filled'].includes(mode)) throw new StudioError(422, "Mode must be 'outline' (engrave the outline) or 'filled' (carve the shape).")
+      if (!(size >= 20 && size <= 560)) throw new StudioError(422, 'Size must be between 20 mm and 560 mm.')
+      const tr = await this.compute.runTrace(img, { target_mm: size, invert: f.invert ?? null, threshold: f.threshold ?? null }, mode === 'outline', mode)
+      const { paths, mode: _m, ...out } = tr as any
+      void _m
+      if (f.create ?? true) out.project = await this.publicProject(await this.designFromPaths(paths, mode === 'outline' ? 'engrave' : 'pocket', f.thickness_mm ?? 12.7, f.depth_mm, f.material, f.name ?? 'Traced picture', f.project_id))
+      return out
+    })
+  }
+
+  private reliefProject(p: ProjectRec, relief: ReliefJSON, spec: Spec, thumb: string) {
+    const state: ConvState = { ...newConvState(), spec, generated: true, history: [{ role: 'assistant', text: 'Made your 3D carving.' }] }
+    p.relief = relief; p.spec = spec; p.state = state; p.conversation = state.history; p.object_type = 'custom'; p.material = spec.material ?? null
+    p.params = { dims: { width_mm: Math.round(relief.width * 100) / 100, length_mm: Math.round(relief.length * 100) / 100, thickness_mm: Math.round(relief.thickness * 100) / 100,
+      display: dimsDisplay(relief.width, relief.length, relief.thickness) }, summary: `3D carving, ${relief.width.toFixed(0)} x ${relief.length.toFixed(0)} mm, up to ${relief.max_depth.toFixed(1)} mm deep`, warnings: [] }
+    p.status = 'designed'; p.thumbnail = thumb
+  }
+
+  relief(img: RGBA, f: { width_mm?: number; depth_mm?: number; thickness_mm?: number; border_mm?: number; light_is_high?: boolean; smooth?: number; material?: string | null; create?: boolean; name?: string }) {
+    return this.run(async () => {
+      const o = { width_mm: f.width_mm ?? 200, depth_mm: f.depth_mm ?? 6, thickness_mm: f.thickness_mm ?? 19.05, border_mm: f.border_mm ?? 6, light_is_high: f.light_is_high ?? true,
+        smooth: Math.max(0, Math.min(4, f.smooth ?? 1)) }
+      const r = await this.compute.runRelief(img, o)
+      const out: any = { preview: pngUrl(r.preview), width_mm: r.width, length_mm: r.length, max_depth_mm: Math.round(r.max_depth * 100) / 100 }
+      if (f.create) {
+        const mat = this.lib.resolveMaterial(f.material || 'hardwood').key
+        const spec = newSpec({ object_type: 'custom', title: '3D carving', material: mat, thickness_mm: r.relief.thickness, width_mm: r.width, length_mm: r.length,
+          relief: { depth_mm: o.depth_mm, border_mm: o.border_mm, light_is_high: o.light_is_high, smooth: o.smooth }, provenance: { object_type: 'relief' } })
+        const p = this.newProject((f.name ?? '3D carving').slice(0, 60) || '3D carving')
+        const files = await this.compute.reliefFiles(r.relief)
+        this.reliefProject(p, r.relief, spec, pngUrl(files.thumbnail))
+        await this.put(p)
+        out.project = await this.publicProject(p)
+      }
+      return out
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- libraries
+  materials() { return this.run(async () => [...this.lib.materials.values()]) }
+  putMaterial(m: Material) { return this.run(async () => { const r = this.lib.upsertMaterial(m); await this.saveLib(); return r }) }
+  deleteMaterial(key: string) { return this.run(async () => { this.lib.deleteMaterial(key); await this.saveLib(); return { deleted: key } }) }
+  tools() { return this.run(async () => [...this.lib.tools.values()]) }
+  saveTool(t: Tool) { return this.run(async () => { const r = this.lib.upsertTool(t); await this.saveLib(); return r }) }
+  deleteTool(key: string) { return this.run(async () => { this.lib.deleteTool(key); await this.saveLib(); return { deleted: key } }) }
+  limits() {
+    return this.run(async () => ({ max_through_mm: this.lib.maxThroughMm(), max_shank_mm: this.lib.machine.max_shank_mm, tools_in_rack: this.lib.planningTools().size, tools_total: this.lib.tools.size }))
+  }
+  machineProfile() { return this.run(async () => this.lib.machine) }
+  putMachineProfile(m: MachineProfile) { return this.run(async () => { this.lib.setMachine(m); if (this.machine) this.machine.profile = m; await this.saveLib(); return m }) }
+  feeds(material: string, tool: string) {
+    return this.run(async () => {
+      const mat = this.lib.resolveMaterial(material)
+      const t = this.lib.tools.get(tool)
+      if (!t) throw new StudioError(404, 'Unknown tool.')
+      return computeFeeds(mat, t, this.lib.machine)
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- machine
+  private mc() { if (!this.machine) throw new StudioError(409, 'No machine connected. Connect to your machine or the simulator first.'); return this.machine }
+
+  private async syncRunJob(st: MachineStatus) {
+    const jid = this.runJobId
+    if (!jid) return
+    const client = this.machine?.client
+    const j = await this.store.getJob(jid)
+    if (!j) { this.runJobId = null; return }
+    if (st.state === 'Alarm') {
+      Object.assign(j, { status: 'failed', finished: now(), notes: 'Machine alarm: ' + (st.message || String(st.alarm)) }); await this.store.putJob(j); this.runJobId = null
+    } else if (st.state === 'Idle' && st.job === null && !(client instanceof SimulatedMachine && client.job)) {
+      if (client instanceof SimulatedMachine && !client.last_job?.completed) return
+      if (client instanceof GrblSerialClient && client.last_job && !client.last_job.completed) {
+        Object.assign(j, { status: 'stopped', finished: now(), notes: `Stopped after line ${client.last_job.sent}.` }); await this.store.putJob(j); this.runJobId = null; return
+      }
+      Object.assign(j, { status: 'done', finished: now() }); await this.store.putJob(j); this.runJobId = null
+    }
+  }
+
+  machineStatus() {
+    return this.run(async () => {
+      if (!this.machine) return { state: 'Disconnected', connected: false, mode: 'none' }
+      const st = await this.machine.status()
+      await this.syncRunJob(st)
+      const pl = this.machine.placement
+      return { ...st, mode: this.machineMode, run_job_id: this.runJobId, placement: pl ? placementToJSON(pl) : null }
+    })
+  }
+
+  machineConnect(kind: ConnectKind, o: ConnectOpts = {}) {
+    return this.run(async () => {
+      if (this.machine) { await this.machine.client.disconnect(); this.machine = null; this.machineMode = 'none' }
+      let client
+      if (kind === 'simulator') client = new SimulatedMachine(this.lib.machine, this.simSpeed, true)
+      else if (kind === 'fluidnc') {
+        if (!o.host) throw new StudioError(422, "Enter the machine's address (for example fluidnc.local or 192.168.1.50).")
+        if (!/^[A-Za-z0-9.\-]{1,100}$/.test(o.host)) throw new StudioError(422, 'That does not look like a valid host name or IP address.')
+        client = new FluidNCClient(o.host, o.ws_port ?? 81, o.http_port ?? 80)
+      } else if (kind === 'grbl') client = new GrblSerialClient(o.port ?? await requestSerialPort(), o.baud ?? 115200)
+      else throw new StudioError(422, "Machine kind must be 'simulator', 'fluidnc' or 'grbl'.")
+      await client.connect()
+      this.machine = new MachineController(client, this.lib.machine)
+      this.machineMode = kind
+      return this.machineStatus()
+    })
+  }
+  machineDisconnect() { return this.run(async () => { if (this.machine) await this.machine.client.disconnect(); this.machine = null; this.machineMode = 'none'; return { connected: false } }) }
+  jog(dx: number, dy: number, dz: number, feed = 1000) { return this.run(async () => { await this.mc().jog(dx, dy, dz, feed); return { ok: true } }) }
+  console(line: string) {
+    return this.run(async () => {
+      if (!line || line.length > 120) throw new StudioError(422, 'Type one command (up to 120 characters).')
+      if (this.runJobId) throw new MachineRefused('A job is running. Use Pause or Stop instead of typing commands.')
+      return { ok: true, line: line.trim(), reply: await this.mc().console(line) }
+    })
+  }
+  home() { return this.run(async () => { await this.mc().home(); return { ok: true } }) }
+  unlock() { return this.run(async () => { await this.mc().unlock(); return { ok: true } }) }
+  hold() { return this.run(async () => { await this.mc().hold(); return { ok: true } }) }
+  resume() { return this.run(async () => { await this.mc().resume(); return { ok: true } }) }
+  stop() { return this.run(async () => { await this.mc().reset(); return { ok: true } }) }
+  zero(b: { plate_thickness?: number | null; xy?: boolean; tool_diameter?: number }) { return this.run(() => this.mc().zeroWithTouchPlate(b)) }
+  toolChange(next: string) { return this.run(() => this.mc().toolChange(next)) }
+  toolChanged(plate?: number | null) { return this.run(() => this.mc().confirmToolChanged(plate ?? null)) }
+  door(open: boolean) {
+    return this.run(async () => {
+      const c = this.mc().client
+      if (!(c instanceof SimulatedMachine)) throw new StudioError(400, 'The door is read from the real machine; this toggle only works with the simulator.')
+      c.setDoor(open)
+      return { door_open: open }
+    })
+  }
+  scanBoard(b: { job_id?: string | null; expected_w?: number; expected_l?: number; probe_diameter?: number; measure_size?: boolean; depth?: number }) {
+    return this.run(async () => {
+      let expected: [number, number] | null = null
+      if (b.job_id) { const sm = (await this.job(b.job_id)).report?.stock_mm; if (sm) expected = [Number(sm[0]), Number(sm[1])] }
+      if (b.expected_w && b.expected_l) expected = [b.expected_w, b.expected_l]
+      return this.mc().scanBoard({ expected, probe_diameter: b.probe_diameter ?? 2, depth: b.depth ?? 3, measure_size: b.measure_size ?? true })
+    })
+  }
+  clearPlacement() { return this.run(async () => { this.mc().clearPlacement(); return { cleared: true } }) }
+  simStock(b: { x?: number; y?: number; angle?: number; w?: number; l?: number; thickness?: number }) {
+    return this.run(async () => {
+      const c = this.mc().client
+      if (!(c instanceof SimulatedMachine)) throw new StudioError(409, 'Only the simulator has a pretend board.')
+      const x = b.x ?? 100, y = b.y ?? 80, a = b.angle ?? 3, w = b.w ?? 360, l = b.l ?? 260, t = b.thickness ?? 19.05
+      c.placeStock([x, y], a, [w, l], t, 1)
+      const p = fromBoard([25, 25], [x, y], (a * Math.PI) / 180)
+      c.pos = [p[0], p[1], Math.min(t + 30, c.p.travel_mm[2])]
+      return { placed: true, corner: [x, y], angle: a, size: [w, l] }
+    })
+  }
+  startJob(b: { job_id: string; file: string; air_cut?: boolean; confirm_first_run?: boolean }) {
+    return this.run(async () => {
+      const j = await this.job(b.job_id)
+      if (!j.ok) throw new MachineRefused('The safety checks for this job did not all pass, so it cannot be sent to the machine: ' + ((j.report?.summary?.blocking_reasons ?? []) as string[]).slice(0, 3).join('; '))
+      if (!j.files.includes(b.file) || !b.file.endsWith('.nc') || j.gcode[b.file] === undefined) throw new StudioError(404, 'That G-code file is not part of this job.')
+      const runs = j.project_id ? (await this.store.listJobs(j.project_id)).filter(x => x.kind === 'run' && x.status === 'done') : []
+      const first = runs.length === 0
+      const r = await this.mc().startJob(b.file, j.gcode[b.file]!, { checks_ok: true, air_cut: b.air_cut, first_run: first, confirm_first_run: b.confirm_first_run })
+      const run: JobRec = { id: uid(), project_id: j.project_id, created: now(), kind: 'run', status: 'running', ok: true, files: [r.file], material: j.material, est_time_s: j.est_time_s,
+        finished: null, notes: j.id, report: null, checks: j.checks, gcode: {}, preview: null }
+      await this.store.putJob(run)
+      this.runJobId = run.id
+      return { ...r, run_job_id: run.id, first_run: first }
+    })
+  }
+}
+
+function dimsDisplay(x: number, y: number, z: number) { return { width: fmtDual(x), length: fmtDual(y), thickness: fmtDual(z) } }
