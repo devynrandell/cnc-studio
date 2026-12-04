@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { Project } from "../api/types";
 import { Cad3DView, type PickMode, type PickRef } from "../components/Cad3DView";
 import { SketchEditor } from "../components/SketchEditor";
+import { DrawingPanel } from "../components/DrawingPanel";
 import { sketchSolver } from "../cad3d/solver";
 import { kernel3d } from "../cad3d/kernel";
 import { queuePrintFile } from "./PrintMake";
@@ -68,6 +69,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const [bodies, setBodies] = useState<BodyMesh[]>([]);
   const [wires, setWires] = useState<SketchWire[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState(false);
   const [gcs, setGcs] = useState<Gcs | null>(null);
   const [plane, setPlane] = useState<SketchPlane>("XY");
   /** picking edges/faces for a feature (or a face to sketch on) in the 3D view */
@@ -307,6 +309,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
             <button className="btn" disabled={!future.length} onClick={redo} aria-label="Redo">↷</button>
           </span>
           <span className="cad3d-group">
+            <button className="btn primary" disabled={!bodies.length || !!errors.length} onClick={() => { setEditing(null); setPickFor(null); setDrawing(true); }} title="Make a technical drawing (PDF, SVG, DXF)">Drawing</button>
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("step")}>Export STEP</button>
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("stl")}>Export STL</button>
             {printer && <button className="btn primary" disabled={busy || !bodies.length} onClick={() => void toPrinter()}>Print it</button>}
@@ -345,7 +348,10 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
         </aside>
 
         <div className="cad3d-main">
-          {editing && gcs && byId.get(editing)?.type === "sketch" ? (
+          {drawing ? (
+            <DrawingPanel doc={doc} name={name} ids={sel.filter((id) => live.includes(id)).length ? sel.filter((id) => live.includes(id)) : undefined}
+              onSettings={(d) => { setDocRaw({ ...doc, drawing: d }); setSaved("unsaved"); }} onClose={() => setDrawing(false)} />
+          ) : editing && gcs && byId.get(editing)?.type === "sketch" ? (
             <SketchEditor key={editing} gcs={gcs} sketch={(byId.get(editing) as SketchF).sketch} title={`${byId.get(editing)!.name} — ${PLANE_LABEL[(byId.get(editing) as SketchF).plane]}`}
               onChange={(sk: Sketch) => { const f = byId.get(editing) as SketchF; if (f) replace({ ...f, sketch: sk }); }}
               onClose={() => setEditing(null)} />

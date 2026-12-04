@@ -386,3 +386,29 @@ export async function exportDoc(doc: Doc3D, format: 'step' | 'stl', ids?: string
   const blob: Blob = format === 'step' ? s.blobSTEP() : s.blobSTL({ binary: true, tolerance: 0.02, angularTolerance: 10 })
   return new Uint8Array(await blob.arrayBuffer())
 }
+
+// ------------------------------------------------------------------------------------------------ drawings
+const CAMS: Record<'front' | 'top' | 'right' | 'iso', [Vec3, Vec3, Vec3]> = {
+  // [direction from the part towards the viewer, the view's x axis, a unit offset for the camera position].
+  // Path y then comes out pointing down the sheet, so the drawing code flips it (yDown).
+  front: [[0, -1, 0], [1, 0, 0], [0, -1, 0]], top: [[0, 0, 1], [1, 0, 0], [0, 0, 1]], right: [[1, 0, 0], [0, 1, 0], [1, 0, 0]],
+  iso: [[1 / Math.sqrt(3), -1 / Math.sqrt(3), 1 / Math.sqrt(3)], [1 / Math.SQRT2, 1 / Math.SQRT2, 0], [1, -1, 1]],
+}
+const flat = (p: any): string[] => (Array.isArray(p) ? p.flatMap(flat) : [p])
+/** Hidden-line projections of the visible bodies (or the chosen ones) for a technical drawing. */
+export async function projectDoc(doc: Doc3D, ids?: string[]): Promise<import('./drawing').ViewPaths[]> {
+  const R: any = kernel()
+  const { shapes, errors } = await buildShapes(doc)
+  if (errors.length) throw new Cad3DError(`Fix this first: ${errors[0]!.message}`)
+  const byId = new Map(doc.features.map(f => [f.id, f]))
+  const pick = (ids ?? liveBodies(doc).filter(id => !byId.get(id)!.hidden)).map(id => shapes.get(id)).filter(Boolean)
+  if (!pick.length) throw new Cad3DError('There is nothing to draw.')
+  const s = pick.length === 1 ? pick[0] : R.makeCompound(pick)
+  const d = diagOf(s) * 4 + 100
+  return (Object.keys(CAMS) as (keyof typeof CAMS)[]).map(name => {
+    const [dir, x, off] = CAMS[name]
+    const cam = new R.ProjectionCamera(off.map(v => v * d), dir, x)
+    const { visible, hidden } = R.drawProjection(s, cam)
+    return { name, visible: flat(visible.toSVGPaths()), hidden: flat(hidden.toSVGPaths()), yDown: true }
+  })
+}

@@ -3,11 +3,11 @@
 import * as replicad from "replicad";
 import opencascade from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
-import { buildDoc, exportDoc, initKernel, type Doc3D } from "@cnc-studio/engine";
+import { buildDoc, exportDoc, initKernel, projectDoc, type Doc3D } from "@cnc-studio/engine";
 
 const ready = initKernel(replicad as any, opencascade as any, wasmUrl);
 
-self.onmessage = async (ev: MessageEvent<{ id: number; op: "build" | "export"; doc: Doc3D; format?: "step" | "stl"; ids?: string[]; quality?: "draft" | "fine" }>) => {
+self.onmessage = async (ev: MessageEvent<{ id: number; op: "build" | "export" | "project"; doc: Doc3D; format?: "step" | "stl"; ids?: string[]; quality?: "draft" | "fine" }>) => {
   const { id, op, doc } = ev.data;
   try {
     await ready;
@@ -15,6 +15,8 @@ self.onmessage = async (ev: MessageEvent<{ id: number; op: "build" | "export"; d
       const r = await buildDoc(doc, ev.data.quality ?? "draft");
       const transfer = r.bodies.flatMap((b) => [b.vertices.buffer, b.normals.buffer, b.triangles.buffer, b.edges.buffer]);
       (self as unknown as Worker).postMessage({ id, ok: true, result: r }, transfer as Transferable[]);
+    } else if (op === "project") {
+      (self as unknown as Worker).postMessage({ id, ok: true, result: await projectDoc(doc, ev.data.ids) });
     } else {
       const bytes = await exportDoc(doc, ev.data.format ?? "step", ev.data.ids);
       (self as unknown as Worker).postMessage({ id, ok: true, result: bytes }, [bytes.buffer]);

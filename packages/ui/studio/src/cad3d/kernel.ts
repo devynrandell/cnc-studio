@@ -1,5 +1,5 @@
 // Promise wrapper around the 3D kernel worker (created on first use).
-import type { BuildResult, Doc3D } from "@cnc-studio/engine";
+import type { BuildResult, Doc3D, ViewPaths } from "@cnc-studio/engine";
 
 let worker: Worker | null = null;
 let seq = 1;
@@ -30,5 +30,6 @@ export const kernel3d = {
   state: () => state,
   onState: (f: (s: string) => void) => { readyListeners.add(f); return () => { readyListeners.delete(f); }; },
   build: (doc: Doc3D, quality: "draft" | "fine" = "draft") => call<BuildResult>({ op: "build", doc, quality }),
+  project: (doc: Doc3D, ids?: string[]) => call<ViewPaths[]>({ op: "project", doc, ids }),
   export: (doc: Doc3D, format: "step" | "stl", ids?: string[]) => call<Uint8Array>({ op: "export", doc, format, ids }),
 };

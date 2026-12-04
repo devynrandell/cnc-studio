@@ -40,7 +40,7 @@ export type Feature =
   | (Base & { type: 'import'; format: 'step' | 'stl'; filename: string; /** the original file, base64 */ data: string; place: Place; scale?: number })
   | (Base & { type: 'boolean'; op: 'union' | 'cut' | 'intersect'; target: string; tools: string[] })
 
-export interface Doc3D { version: 1; units: 'mm'; features: Feature[] }
+export interface Doc3D { version: 1; units: 'mm'; features: Feature[]; /** technical drawing settings */ drawing?: import('./drawing').DrawingSettings }
 
 import { validateSketch, type Sketch } from './sketch'
 
