@@ -3,6 +3,7 @@
 // published by the maker in a form we could confirm — the app asks the user to check them.
 import { machinePreset, type ConnMethod, type MachineKind, type MachineProfile } from '../library'
 import { RESEARCH_MODELS, RESEARCH_PRINTER_UPDATES, RESEARCH_UPDATES } from './catalog-research'
+import { GENERIC_MODELS, MORE_MODELS } from './catalog-more'
 export { MACHINE_GUIDE, PROCESS_SELECTION, type MachineGuide } from './catalog-research'
 
 export interface CatalogModel {
@@ -165,8 +166,9 @@ export const CATALOG: CatalogModel[] = [...BASE.map((m): CatalogModel => {
   if (u?.check && !u.check.length) delete out.check
   if (pu) out.profile = { ...(out.profile ?? {}), printer: { ...(m.profile?.printer ?? machinePreset('printer').printer!), ...pu } }
   return out
-}), ...RESEARCH_MODELS].map((m, i) => ({ m, i }))
-  .sort((a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || a.m.brand.localeCompare(b.m.brand) || a.i - b.i).map(({ m }) => m)
+}), ...RESEARCH_MODELS, ...MORE_MODELS, ...GENERIC_MODELS].map((m, i) => ({ m, i }))
+  .sort((a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || (b.m.brand.startsWith('Generic') ? 1 : 0) - (a.m.brand.startsWith('Generic') ? 1 : 0)
+    || a.m.brand.localeCompare(b.m.brand) || a.i - b.i).map(({ m }) => m)
 
 export function catalogFor(kind?: MachineKind): CatalogModel[] { return kind ? CATALOG.filter(m => m.kind === kind) : CATALOG }
 export function catalogModel(id: string): CatalogModel | undefined { return CATALOG.find(m => m.id === id) }

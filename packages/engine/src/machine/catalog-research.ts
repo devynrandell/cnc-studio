@@ -4,6 +4,7 @@
 // source ID (R1, M4, L3…), and `note` carries its caveats (historical catalogs, secondary sources, nominal sizes).
 import { machinePreset, type MachineKind, type MachineProfile, type LaserSettings, type PrinterSettings } from '../library'
 import type { CatalogModel } from './catalog'
+import { haasSpindle } from './catalog-more'
 
 const IN = 25.4, FT = 304.8
 const inch = (v: number) => Math.round(v * IN)
@@ -79,8 +80,8 @@ const haas = (model: string, x: number, y: number, z: number, extra: Partial<Cat
   if (/^UMC/.test(model)) sfx.push('5-axis universal machining center (CNC Studio cuts 3-axis)')
   return mk({ id: `haas-${model.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}`, brand: 'Haas', model, kind: 'mill', travel_mm: [inch(x), inch(y), inch(z)], ref: 'M4',
     specs: [`${x} × ${y} × ${z} in travel`, ...(sfx.length ? sfx : ['Vertical machining center'])], controller: 'Haas NGC', connection: 'file', post: 'fanuc', how: HAAS_HOW,
-    profile: { spindle_rpm: [100, 8100], max_feed_mm_min: 5000, rapid_mm_min: 15000, max_plunge_mm_min: 2500, max_shank_mm: 20 },
-    check: ['spindle speed range', 'still in production in this configuration'], note: 'Travel from Haas\'s 2018 model guide (historical); current specs are on haascnc.com.', ...extra })
+    profile: { spindle_rpm: haasSpindle(model), max_feed_mm_min: 5000, rapid_mm_min: 15000, max_plunge_mm_min: 2500, max_shank_mm: 20 },
+    check: [...(/^(VF|VM|UMC)/.test(model) ? [] : ['spindle speed range']), 'still in production in this configuration'], note: 'Travel from Haas\'s 2018 model guide (historical); current specs are on haascnc.com.', ...extra })
 }
 const HAAS: CatalogModel[] = [
   ...([['VF-1', 20, 16, 20], ['VF-2', 30, 16, 20], ['VF-2SS', 30, 16, 20], ['VF-2TR', 30, 16, 20], ['VF-3', 40, 20, 25], ['VF-3SS', 40, 20, 25], ['VF-3YT', 40, 26, 25],

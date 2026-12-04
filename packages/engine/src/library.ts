@@ -153,11 +153,11 @@ export function validateMachine(m: MachineProfile): string[] {
   if (!MACHINE_KINDS.some(k => k.kind === kind)) bad.push('Unknown machine type')
   if (typeof m.name !== 'string' || !m.name.trim() || m.name.length > 60) bad.push('Give the machine a name (up to 60 characters)')
   if (!Array.isArray(m.travel_mm) || m.travel_mm.length !== 3) bad.push('The work area needs X, Y and Z')
-  else { range(m.travel_mm[0], 50, 4000, 'Work area X (mm)'); range(m.travel_mm[1], 50, 4000, 'Work area Y (mm)'); range(m.travel_mm[2], 0, 1000, 'Z travel (mm)') }
+  else { range(m.travel_mm[0], 50, 20000, 'Work area X (mm)'); range(m.travel_mm[1], 50, 20000, 'Work area Y (mm)'); range(m.travel_mm[2], 0, 1000, 'Z travel (mm)') }
   range(m.stock_margin_mm, 0, 100, 'Margin (mm)')
   range(m.max_feed_mm_min, 100, 60000, 'Top speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
   if (kind === 'router' || kind === 'mill') {
-    range(m.travel_mm?.[2], 20, kind === 'mill' ? 1000 : 600, 'Z travel (mm)')
+    range(m.travel_mm?.[2], 20, 1000, 'Z travel (mm)')
     range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
     range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
     range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')
@@ -167,7 +167,7 @@ export function validateMachine(m: MachineProfile): string[] {
     const l = m.laser
     if (!l) bad.push('Laser settings are missing')
     else { if (l.source && !['diode', 'co2', 'fiber', 'uv'].includes(l.source)) bad.push('Laser type must be diode, CO2, fiber or UV')
-      range(l.power_w, 0.5, 200, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
+      range(l.power_w, 0.5, 30000, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
   }
   if (kind === 'plasma') {
     const p = m.plasma

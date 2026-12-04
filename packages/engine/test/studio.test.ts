@@ -159,7 +159,7 @@ test('several machines of different types; the active one drives everything', as
   const laser = await s.addMachine('laser', 'Shop laser')
   expect(laser.laser!.s_max).toBe(1000)
   const printer = await s.addMachine('printer')
-  await expect(s.putMachineProfile({ laser: { power_w: 999 } as any }, laser.id)).rejects.toThrow('Laser power')
+  await expect(s.putMachineProfile({ laser: { power_w: 99999 } as any }, laser.id)).rejects.toThrow('Laser power')
   await s.putMachineProfile({ laser: { power_w: 20 } as any, travel_mm: [600, 400, 50] }, laser.id)
   await s.selectMachine(laser.id!)
   expect((await s.machineProfile()).name).toBe('Shop laser')

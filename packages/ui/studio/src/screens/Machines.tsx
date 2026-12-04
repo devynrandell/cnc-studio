@@ -84,12 +84,14 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
         </label>
         <label style={{ display: "grid", gap: 4, gridColumn: "1 / -1" }}>
           <span className="small">Model <span className="dim">— pick yours to load its specs ({models.length} {kinds.find((k) => k.kind === kind)?.label.toLowerCase() ?? "models"} listed)</span></span>
-          {models.length > 12 && <input className="input" placeholder="Search models (brand or name)…" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search models" />}
+          {models.length > 12 && <input className="input" placeholder="Search brand or model — e.g. Glowforge, Shapeoko, Haas VF-2, Bambu…" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search models" />}
+          {q && <span className="small dim">{shown.length ? `${shown.length} match${shown.length === 1 ? "" : "es"} — pick one below` : "No match. Try just the brand, or pick a Generic setup for your controller."}</span>}
           <select className="input" value={m.catalog_id ?? ""} onChange={(e) => void pickModel(e.target.value)} aria-label="Machine model">
             <option value="">{models.length ? "My model isn't listed — I'll enter the specs" : "Loading models…"}</option>
             {brands.map((b) => <optgroup key={b} label={b}>{shown.filter((x) => x.brand === b).map((x) => (
               <option key={x.id} value={x.id}>{x.brand} {x.model} — {x.travel_mm[0]} × {x.travel_mm[1]} mm{x.current ? "" : " (no longer sold)"}</option>))}</optgroup>)}
           </select>
+          {!m.catalog_id && <span className="small dim">Not listed? Choose the <b>Generic (not listed)</b> setup that matches your controller (GRBL, Mach, Ruida, Klipper…) — it sets the right G-code and connection — then type your machine's size below.</span>}
         </label>
         {model && <div className="model-card" style={{ gridColumn: "1 / -1" }}>
           <div><b>{model.brand} {model.model}</b> <span className="mono small dim">{model.travel_mm.join(" × ")} mm</span></div>

@@ -116,7 +116,7 @@ test('equipment research: every machine is in the catalog with its figures', () 
     'arclight-max-ultra-6x12', 'stv-sparx-pro10', 'xtool-f2-ultra-uv', 'commarker-b6', 'thunder-nova-63', 'trotec-speedy-100-cross', 'trotec-sp500', 'omtech-pro-3655',
     'bambu-h3c', 'prusa-core-one-plus-gen2', 'creality-k1-se', 'formlabs-fuse-1-plus', 'formlabs-form-4bl', 'elegoo-saturn-4-ultra-16k']
   for (const id of ids) expect(by(id)).toBeDefined()
-  expect(CATALOG.filter(m => m.brand === 'Haas').length).toBe(54)
+  expect(CATALOG.filter(m => m.brand === 'Haas').length).toBe(60)
   expect(CATALOG.filter(m => m.brand === 'Formlabs').length).toBe(11)
   expect(CATALOG.filter(m => m.brand === 'STV').length).toBe(8)
   expect(CATALOG.length).toBeGreaterThanOrEqual(180)
@@ -151,5 +151,24 @@ test('resin and powder printers are not sliced; mills may have up to 1000 mm Z',
   expect(() => planPrint({} as any, 10, p)).toThrow(PrintError)
   expect(validateMachine({ ...profileFromCatalog(CATALOG.find(m => m.id === 'haas-vf-6')!) })).toEqual([])
   const r = profileFromCatalog(CATALOG.find(m => m.id === 'stepcraft-d420')!)
-  expect(validateMachine({ ...r, travel_mm: [298, 415, 700] }).join()).toMatch(/Z travel/)
+  expect(validateMachine({ ...r, travel_mm: [298, 415, 1200] }).join()).toMatch(/Z travel/)
+})
+
+test('every make: Glowforge range, hobby to industrial, and a Generic setup for each controller', () => {
+  const by = (id: string) => CATALOG.find(m => m.id === id)
+  for (const id of ['glowforge-basic', 'glowforge-plus', 'glowforge-pro', 'glowforge-plus-hd', 'glowforge-pro-hd', 'glowforge-spark', 'glowforge-aura',
+    'inventables-x-carve-pro-4-4', 'laguna-tools-smartshop-m-4-8', 'thermwood-model-63-5-40', 'biesse-rover-multi-go-n-g-4300-2205', 'fanuc-robodrill-d21mib5-plus',
+    'hurco-vm10i', 'okuma-genos-m560-v', 'swift-cut-pro-3000', 'epilog-laser-fusion-pro-48', 'universal-laser-systems-pls6-150d', 'trumpf-trulaser-1030-fiber',
+    'elegoo-neptune-4-max', 'qidi-x-max-3', 'stratasys-f900', 'eos-m-290']) expect(by(id), id).toBeDefined()
+  const gf = profileFromCatalog(by('glowforge-pro')!)
+  expect(gf.laser).toMatchObject({ source: 'co2', power_w: 45 }); expect(gf.travel_mm).toEqual([495, 279, 50]); expect(gf.connection!.method).toBe('file')
+  // Haas now carries the current spindle speeds
+  expect(profileFromCatalog(by('haas-vf-2')!).spindle_rpm).toEqual([100, 8100]); expect(profileFromCatalog(by('haas-vf-2ss')!).spindle_rpm).toEqual([100, 12000])
+  // a Generic setup in every type, listed first
+  for (const k of ['router', 'mill', 'laser', 'plasma', 'printer'] as const) {
+    const list = catalogFor(k)
+    expect(list[0]!.brand).toBe('Generic (not listed)')
+  }
+  expect(by('generic-printer-klipper-printer-moonraker')!.connection).toBe('moonraker')
+  expect(CATALOG.length).toBeGreaterThanOrEqual(500)
 })
