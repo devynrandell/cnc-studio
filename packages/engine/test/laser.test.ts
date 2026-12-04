@@ -93,4 +93,5 @@ test('Studio makes a laser job for a project when a laser is selected', async ()
   const t = await s.laserTest('cardboard') as any
   expect(t.ok).toBe(true)
   await expect(s.cam(p.id, { material: 'pvc' })).rejects.toThrow('chlorine')
+  await s.selectMachine((await s.machines()).machines[0]!.id!)   // put the global part limits back
 })

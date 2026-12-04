@@ -89,6 +89,8 @@ export const api = {
   limits: () => call<LibraryLimits>(() => studio().limits()),
   feeds: (material: string, tool: string) => call<Feeds>(() => studio().feeds(material, tool)),
   machineProfile: () => call<MachineProfile>(() => studio().machineProfile()),
+  printFile: (file: File, b: Record<string, unknown>) => call<CamResult>(async () => studio().printFile(new Uint8Array(await file.arrayBuffer()), file.name, b) as any),
+  sendToKlipper: (jobId: string, host: string, port: number, start: boolean) => call<{ started: boolean; path: string }>(() => studio().sendToKlipper(jobId, host, port, start)),
   laserTest: (material: string, kind: "engrave" | "cut" = "engrave", thickness = 3) => call<LaserTestResult>(() => studio().laserTest(material, kind, thickness)),
   saveMachineProfile: (m: Partial<MachineProfile>, id?: string) => call<MachineProfile>(() => studio().putMachineProfile(m as any, id)),
   machines: () => call<{ machines: MachineProfile[]; active_id: string; kinds: { kind: MachineKind; label: string; blurb: string }[] }>(() => studio().machines()),

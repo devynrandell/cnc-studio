@@ -20,7 +20,7 @@ const BEDS: Record<MachineKind, { label: string; x: number; y: number }[]> = {
     { label: "800 x 800 mm", x: 800, y: 800 }, { label: "1300 x 900 mm", x: 1300, y: 900 },
   ],
   plasma: [{ label: "610 x 610 mm (2 x 2 ft)", x: 610, y: 610 }, { label: "1220 x 1220 mm (4 x 4 ft)", x: 1220, y: 1220 }, { label: "1220 x 2440 mm (4 x 8 ft)", x: 1220, y: 2440 }, { label: "1520 x 3050 mm (5 x 10 ft)", x: 1520, y: 3050 }],
-  printer: [{ label: "180 x 180 mm", x: 180, y: 180 }, { label: "220 x 220 mm", x: 220, y: 220 }, { label: "256 x 256 mm", x: 256, y: 256 }, { label: "300 x 300 mm", x: 300, y: 300 }, { label: "350 x 350 mm", x: 350, y: 350 }],
+  printer: [{ label: "180 x 180 mm (Prusa Mini, A1 mini)", x: 180, y: 180 }, { label: "220 x 220 mm (Ender 3 / V3)", x: 220, y: 220 }, { label: "250 x 210 mm (Prusa MK4)", x: 250, y: 210 }, { label: "256 x 256 mm (Bambu X1/P1/A1)", x: 256, y: 256 }, { label: "300 x 300 mm", x: 300, y: 300 }, { label: "350 x 350 mm", x: 350, y: 350 }],
 };
 const KIND_ICON: Record<MachineKind, string> = { router: "◧", mill: "⚙", laser: "✶", plasma: "⚡", printer: "▤" };
 
@@ -129,6 +129,7 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
           </label>
           <Num label="Top print speed" unit="mm/min" step={100} value={m.max_feed_mm_min} onChange={(v) => set({ max_feed_mm_min: v })} help={`${Math.round(m.max_feed_mm_min / 60)} mm/s`} />
           <Check label="Heated bed" value={m.printer.heated_bed} onChange={(v) => set({ printer: { ...m.printer!, heated_bed: v } })} />
+          <Check label="Direct-drive extruder" value={m.printer.direct_drive ?? true} onChange={(v) => set({ printer: { ...m.printer!, direct_drive: v } })} help="motor on the print head (off = Bowden tube)" />
           <Check label="Origin in the centre of the bed" value={m.printer.origin_center} onChange={(v) => set({ printer: { ...m.printer!, origin_center: v } })} help="delta printers" />
         </>}
       </div>
@@ -146,7 +147,7 @@ const SUPPORT: Record<MachineKind, string> = {
   mill: "Full support: designs, toolpaths, simulator checks and machine control.",
   laser: "Laser engraving, cutting, photo engraving and material tests are ready on the Make tab.",
   plasma: "Machine control works now; plasma cutting files are coming soon.",
-  printer: "3D printing (slicing and printer control) is coming soon.",
+  printer: "3D printing is ready on the Make tab: slice designs or STL/OBJ files, download the G-code or send it to Klipper over Wi-Fi.",
 };
 
 export function Machines() {

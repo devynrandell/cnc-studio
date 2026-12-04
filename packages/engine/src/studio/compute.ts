@@ -4,12 +4,13 @@ import { compileModel, type CadModel } from '../cad'
 import { camOptions, CamError, type CamOptions } from '../cam/planner'
 import { planRelief } from '../cam/relief'
 import { finishPart, buildPart, type BuiltPart } from '../design'
-import { exportDxf, exportSvg, partStl } from '../exports'
+import { chamferedLayers, exportDxf, exportSvg, partStl } from '../exports'
 import type { FeedOverride } from '../feeds'
 import { parseGcode } from '../gcode'
 import type { RGBA } from '../image'
 import { jobReport, humanSummary, verifyPlan, type VerifiedJob } from '../jobs'
 import { Library, type LibraryData, type MachineProfile } from '../library'
+import { bedCentre, importModel, layerSlicer, parseStl, placeMesh, planPrint, printMesh, printPreview, PrintError, type Placement, type PrintOptions, type PrintPlan } from '../printer'
 import { laserPreview, laserTestGrid, planLaserDesign, planLaserPhoto, type Gray, type LaserOverride, type LaserPlan, type PhotoMode } from '../laser'
 import { designMeta } from '../part'
 import { encodePng } from '../png'
@@ -203,6 +204,50 @@ export async function runLaserTest(libData: Partial<LibraryData> | null, materia
   return laserOut(plan, lib.machine, `Material test grid (${kind}) for ${plan.material.name.toLowerCase()}`)
 }
 
+// ------------------------------------------------------------------------------------------------ 3D printing
+export interface PrintIn {
+  spec?: Spec | null; relief?: ReliefJSON | null; file?: { data: Uint8Array; name: string } | null
+  body: PrintOptions & Placement; projectName: string; libData: Partial<LibraryData> | null
+}
+function printReport(plan: PrintPlan) {
+  const tool = `${plan.filament.name}, ${plan.layer_height} mm layers`
+  const n = plan.checks.reduce((a, c) => ({ ...a, [`n_${c.status}`]: a[`n_${c.status}` as 'n_pass'] + 1 }), { n_pass: 0, n_warn: 0, n_fail: 0 })
+  return {
+    stock_mm: plan.size_mm, origin_offset: [0, 0], material: plan.filament.key, est_time_s: plan.est_time_s, warnings: plan.warnings, unreachable: {},
+    operations: [],
+    programs: [{ file: plan.filename, tool, tool_key: 'nozzle', est_time_s: plan.est_time_s, cut_length_mm: plan.filament_m * 1000,
+      feeds: { rpm: 0, feed: plan.settings.speed_mm_s * 60, plunge: 0, doc: plan.layer_height, stepover: plan.settings.line_width, chip_load_mm: 0, note: '', source: 'Filament presets', formula: 'layer height, walls, infill' },
+      ops: [{ op: `${plan.layers} layers`, passes: plan.layers, kind: 'print' }] }],
+    ok: plan.ok, summary: { ok: plan.ok, ...n, blocking_reasons: plan.blocking, warnings: [] }, design_match: null, sim_deepest_mm: 0,
+    checks: { [plan.filename]: plan.checks }, job_checks: [], files: [plan.filename, 'preview.png', 'thumbnail.png'], created: Date.now() / 1000,
+    printer: { settings: plan.settings, layers: plan.layers, filament_m: plan.filament_m, filament_g: plan.filament_g, size_mm: plan.size_mm, filament_name: plan.filament.name, overhang_mm2: plan.overhang_mm2 },
+  }
+}
+
+/** Slice a project's design, its 3D carving, or an uploaded STL/OBJ for the selected 3D printer. */
+export async function runPrint(i: PrintIn): Promise<CamOut> {
+  const lib = libraryFrom(i.libData)
+  const m = lib.machine
+  const [cx, cy] = bedCentre(m)
+  const opts: PrintOptions = { ...i.body, project_name: i.projectName }
+  let plan: PrintPlan
+  if (i.file) plan = printMesh(placeMesh(importModel(i.file.data, i.file.name), cx, cy, i.body), m, opts)
+  else if (i.relief) plan = printMesh(placeMesh(parseStl(reliefStl(reliefFromJSON(i.relief))), cx, cy, i.body), m, opts)
+  else if (i.spec) {
+    const built = i.spec.cad ? finishPart(i.spec, compileModel(i.spec.cad as CadModel), lib) : buildPart(i.spec, lib)
+    const part = built.design.part
+    if ((i.body.scale ?? 1) !== 1 || (i.body.rotate_deg ?? 0) !== 0) plan = printMesh(placeMesh(parseStl(partStl(part)), cx, cy, i.body), m, opts)
+    else {
+      const [x0, y0, x1, y1] = part.bounds
+      plan = planPrint(layerSlicer(chamferedLayers(part), cx - (x0 + x1) / 2, cy - (y0 + y1) / 2), Math.max(...part.layers.map(l => l.z)), m, opts)
+    }
+  } else throw new PrintError('Choose a design or a model file to print.')
+  const pv = printPreview(plan), th = printPreview(plan, 160)
+  return { ok: plan.ok, summary: `${plan.size_mm[0]} x ${plan.size_mm[1]} x ${plan.size_mm[2]} mm in ${plan.filament.name}, ${plan.layers} layers`,
+    report: printReport(plan) as any, gcode: { [plan.filename]: plan.gcode }, preview: await encodePng(pv.data, pv.width, pv.height),
+    thumbnail: await encodePng(th.data, th.width, th.height), blocking_reasons: plan.blocking, warnings: plan.warnings }
+}
+
 /** Everything the worker exposes. */
-export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest }
+export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest, runPrint }
 export type ComputeApi = { [K in keyof typeof COMPUTE]: (...a: Parameters<(typeof COMPUTE)[K]>) => Promise<Awaited<ReturnType<(typeof COMPUTE)[K]>>> }

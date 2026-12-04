@@ -56,6 +56,7 @@ export interface CamResult {
   check_counts: { n_pass: number; n_warn: number; n_fail: number }; preview_url: string; toolpath_url: string;
   operations?: CamOperation[];
   laser?: { ops: LaserOp[]; material: string; material_name: string; burn_m: number };
+  printer?: PrintInfo;
 }
 export interface LaserOp { id: string; kind: string; label: string; feed: number; power_pct: number; passes: number; skipped: boolean }
 export interface LaserTestResult { job_id: string; ok: boolean; summary: string; warnings: string[]; blocking_reasons: string[]; est_time_s: number; stock_mm: number[]; preview_url: string; file: string; download_url: string }
@@ -81,7 +82,7 @@ export interface Feeds { rpm: number; feed: number; plunge: number; doc: number;
 export type MachineKind = "router" | "mill" | "laser" | "plasma" | "printer";
 export interface LaserSettings { source?: "diode" | "co2" | "fiber"; power_w: number; s_max: number; dynamic_power: boolean; air_assist: boolean; kerf_mm: number }
 export interface PlasmaSettings { amps: number; kerf_mm: number; pierce_delay_s: number; pierce_height_mm: number; cut_height_mm: number; thc: boolean }
-export interface PrinterSettings { nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean; firmware: "marlin" | "klipper"; origin_center: boolean }
+export interface PrinterSettings { nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean; firmware: "marlin" | "klipper"; origin_center: boolean; direct_drive?: boolean }
 export interface MachineProfile {
   id?: string; kind?: MachineKind; laser?: LaserSettings; plasma?: PlasmaSettings; printer?: PrinterSettings;
   name: string; travel_mm: number[]; spindle_rpm: number[]; max_feed_mm_min: number; max_plunge_mm_min: number; rapid_mm_min: number; max_ramp_deg: number;
@@ -96,4 +97,9 @@ export interface Toolpath {
 export interface Placement {
   corner: [number, number]; angle_deg: number; top_z: number; size: [number | null, number | null]; expected: [number, number] | null;
   notes: string[]; ok: boolean; problem: string | null; steps?: string[]; applied?: boolean; size_min?: [boolean, boolean];
+}
+export interface PrintInfo {
+  layers: number; filament_m: number; filament_g: number; size_mm: number[]; filament_name: string; overhang_mm2: number
+  settings: { filament: string; quality: "draft" | "normal" | "fine"; layer_height_mm: number; walls: number; top_layers: number; bottom_layers: number; infill_pct: number; supports: boolean
+    support_angle_deg: number; adhesion: "skirt" | "brim" | "none"; brim_mm: number; hotend_c: number; bed_c: number; fan_pct: number; speed_mm_s: number; line_width: number }
 }

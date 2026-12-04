@@ -7,6 +7,7 @@ import { ToolpathViewer } from "../components/ToolpathViewer";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 import { LaserMake } from "./LaserMake";
+import { PrintMake } from "./PrintMake";
 
 const WOOD: Record<string, string> = {
   pine: "linear-gradient(100deg,#e8c48a,#d9a95f 40%,#e9c88e 70%,#cf9f58)", hardwood: "linear-gradient(100deg,#6d4128,#8a5636 45%,#5c3520 75%,#7b4b2c)",
@@ -29,7 +30,8 @@ const THICK = [{ label: "1/4 in", mm: 6.35 }, { label: "1/2 in", mm: 12.7 }, { l
 
 export function Make() {
   const { profile } = useApp();
-  return (profile?.kind ?? "router") === "laser" ? <LaserMake /> : <CncMake />;
+  const k = profile?.kind ?? "router";
+  return k === "laser" ? <LaserMake /> : k === "printer" ? <PrintMake /> : <CncMake />;
 }
 
 function CncMake() {

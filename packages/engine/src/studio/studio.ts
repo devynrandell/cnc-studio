@@ -13,6 +13,8 @@ import {
   FluidNCClient, GrblSerialClient, MachineController, MachineError, MachineRefused, SimulatedMachine, fromBoard, placementToJSON, requestSerialPort,
   type MachineStatus, type SerialLike,
 } from '../machine'
+import { movesFromGcode, printToolpath } from '../printer'
+import { sendToMoonraker } from '../machine/klipper'
 import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
 import { cleanupStrokes, cleanSvg } from '../sketch'
@@ -77,7 +79,7 @@ export function toStudioError(e: unknown): StudioError {
   if (e instanceof MachineRefused) return new StudioError(409, e.message, true)
   if (e instanceof MachineError) return new StudioError(502, e.message)
   if (e instanceof EngineError) return new StudioError(422, e.message)
-  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|LaserError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
+  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|LaserError|PrintError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
   return new StudioError(500, e instanceof Error ? e.message : String(e))
 }
 
@@ -400,7 +402,7 @@ export class Studio {
       const state = p.state ?? newConvState()
       if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
       const kind = machineKind(this.lib.machine)
-      if (kind !== 'router' && kind !== 'mill' && kind !== 'laser') {
+      if (kind !== 'router' && kind !== 'mill' && kind !== 'laser' && kind !== 'printer') {
         const label = MACHINE_KINDS.find(k => k.kind === kind)!.label.toLowerCase()
         throw new StudioError(409, `Your selected machine is a ${label}. Making files for a ${label} is coming soon; select a CNC router or mill under Machines to make toolpaths now.`)
       }
@@ -410,7 +412,9 @@ export class Studio {
       await this.store.putJob(job)
       let out
       try {
-        out = kind === 'laser'
+        out = kind === 'printer'
+          ? await this.compute.runPrint({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body: body as any, projectName: p.name, libData: this.libData() })
+          : kind === 'laser'
           ? await this.compute.runLaser({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() })
           : await this.compute.runCam({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() },
             ...(onProgress ? [onProgress] as const : []))
@@ -424,7 +428,7 @@ export class Studio {
       for (const j of old) await this.store.deleteJob(j.id)
       if (!state.spec.relief) p.thumbnail = pngUrl(out.thumbnail)
       p.status = out.ok ? 'planned' : 'blocked'
-      if (material !== state.spec.material) { state.spec.material = material; p.state = state; p.spec = state.spec; p.material = material }
+      if (kind !== 'printer' && material !== state.spec.material) { state.spec.material = material; p.state = state; p.spec = state.spec; p.material = material }
       await this.put(p)
       const res: any = {
         job_id: job.id, project_id: id, ok: out.ok, summary: out.summary, blocking_reasons: out.blocking_reasons, warnings: out.warnings, est_time_s: r.est_time_s,
@@ -432,10 +436,39 @@ export class Studio {
         design_match: r.design_match, preview_url: job.preview, toolpath_url: `studio:toolpath/${job.id}`, operations: r.operations,
         ...(state.spec.relief ? { relief: true } : {}),
         ...((r as any).laser ? { laser: (r as any).laser } : {}),
+        ...((r as any).printer ? { printer: (r as any).printer } : {}),
       }
       for (const pr of r.programs) res.programs.push({ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') })
       if (body.include_toolpath) res.toolpath = await this.toolpath(res.toolpath_url)
       return res
+    })
+  }
+
+  /** Slice an STL/OBJ file for the selected 3D printer (no project needed). */
+  printFile(data: Uint8Array, filename: string, body: Record<string, unknown> = {}) {
+    return this.run(async () => {
+      if (machineKind(this.lib.machine) !== 'printer') throw new StudioError(409, 'Select a 3D printer under Machines to print a model file.')
+      if (data.byteLength > 150e6) throw new StudioError(422, 'That file is too big (over 150 MB).')
+      const out = await this.compute.runPrint({ file: { data, name: filename }, body: body as any, projectName: filename.replace(/\.[^.]+$/, ''), libData: this.libData() })
+      const r = out.report
+      const job: JobRec = { id: uid(), project_id: '', created: now(), kind: 'plan', status: out.ok ? 'ready' : 'blocked', ok: out.ok, files: r.files, material: (r as any).material,
+        est_time_s: r.est_time_s, finished: null, notes: out.summary, report: r, checks: r.checks, gcode: out.gcode, preview: pngUrl(out.preview) }
+      await this.store.putJob(job)
+      const pr = r.programs[0]!
+      return { job_id: job.id, project_id: '', ok: out.ok, summary: out.summary, blocking_reasons: out.blocking_reasons, warnings: out.warnings, est_time_s: r.est_time_s,
+        bits: 1, stock_mm: r.stock_mm, material: (r as any).material, check_counts: { n_pass: r.summary.n_pass, n_warn: r.summary.n_warn, n_fail: r.summary.n_fail },
+        design_match: null, preview_url: job.preview, toolpath_url: `studio:toolpath/${job.id}`, operations: [], printer: (r as any).printer,
+        programs: [{ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') }] }
+    })
+  }
+  /** Upload a sliced print to a Klipper printer (Moonraker) and optionally start it. */
+  sendToKlipper(jobId: string, host: string, port = 7125, start = true) {
+    return this.run(async () => {
+      const j = await this.job(jobId)
+      const f = j.files.find(f => f.endsWith('.gcode'))
+      if (!f || !j.report?.printer) throw new StudioError(404, 'That job is not a 3D print.')
+      if (!j.ok) throw new StudioError(409, 'Fix the problems in the checks before sending this print.')
+      return sendToMoonraker(host.trim(), port, f, j.gcode[f]!, start)
     })
   }
 
@@ -463,6 +496,12 @@ export class Studio {
       const m = /^studio:toolpath\/(\w+)$/.exec(url)
       if (!m) throw new StudioError(404, 'No toolpath for this job.')
       const j = await this.job(m[1]!)
+      if (j.report?.printer) {
+        const f = j.files.find(f => f.endsWith('.gcode'))!
+        const pr = j.report.printer
+        return printToolpath({ moves: movesFromGcode(j.gcode[f] ?? ''), est_time_s: j.report.est_time_s, filename: f, size_mm: pr.size_mm, layer_height: pr.settings.layer_height_mm,
+          filament: { name: pr.filament_name } }, this.lib.machine)
+      }
       const files = j.files.filter(f => f.endsWith('.nc'))
       if (!files.length || !j.report) throw new StudioError(404, 'No toolpath for this job.')
       const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '', !!j.report.laser)] as [string, string, ReturnType<typeof parseGcode>])
@@ -687,7 +726,7 @@ export class Studio {
 
   machineConnect(kind: ConnectKind, o: ConnectOpts = {}) {
     return this.run(async () => {
-      if (machineKind(this.lib.machine) === 'printer') throw new StudioError(409, "Controlling 3D printers is coming with 3D printing support. Select a router, mill, laser or plasma table under Machines to connect now.")
+      if (machineKind(this.lib.machine) === 'printer') throw new StudioError(409, "Send prints from the Make tab: download the G-code for the SD card, or send it to a Klipper printer over Wi-Fi. Live USB control of printers is coming next.")
       if (this.machine) { await this.machine.client.disconnect(); this.machine = null; this.machineMode = 'none' }
       let client
       if (kind === 'simulator') client = new SimulatedMachine(this.lib.machine, this.simSpeed, true)

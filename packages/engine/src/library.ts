@@ -70,6 +70,7 @@ export interface PlasmaSettings {
 export interface PrinterSettings {
   nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean
   firmware: 'marlin' | 'klipper'; /** bed origin in the centre (delta / some printers) */ origin_center: boolean
+  /** extruder on the print head (true) or a Bowden tube (false) */ direct_drive?: boolean
 }
 
 export interface MachineProfile {
@@ -120,7 +121,7 @@ export function machinePreset(kind: MachineKind): MachineProfile {
       plasma: { amps: 45, kerf_mm: 1.5, pierce_delay_s: 0.5, pierce_height_mm: 3.8, cut_height_mm: 1.5, thc: true } }
     case 'printer': return { ...base, kind, name: 'My 3D printer', travel_mm: [220, 220, 250], spindle_rpm: [0, 0], max_feed_mm_min: 12000,
       max_plunge_mm_min: 600, rapid_mm_min: 12000, max_shank_mm: 0, stock_margin_mm: 5, clearance_z: 0, safe_z: 0, spindle_wait_s: 0, interlock: false,
-      printer: { nozzle_mm: 0.4, filament_mm: 1.75, hotend_max_c: 260, bed_max_c: 100, heated_bed: true, firmware: 'marlin', origin_center: false } }
+      printer: { nozzle_mm: 0.4, filament_mm: 1.75, hotend_max_c: 260, bed_max_c: 100, heated_bed: true, firmware: 'marlin', origin_center: false, direct_drive: true } }
   }
 }
 export const machineKind = (m: MachineProfile): MachineKind => m.kind ?? 'router'

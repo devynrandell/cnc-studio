@@ -168,7 +168,7 @@ test('several machines of different types; the active one drives everything', as
   const lc = await s.cam(p.id, { material: 'plywood' })
   expect(lc.laser.material).toBe('plywood')
   await s.selectMachine(printer.id!)
-  await expect(s.machineConnect('simulator')).rejects.toThrow('3D printers')
+  await expect(s.machineConnect('simulator')).rejects.toThrow('Klipper')
   // persisted and restored
   const s2 = new Studio(store)
   const again = await s2.machines()
