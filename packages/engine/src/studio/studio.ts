@@ -16,7 +16,7 @@ import {
 import { movesFromGcode, printToolpath } from '../printer'
 import { emptyDoc, validateDoc, type Doc3D } from '../cad3d/doc'
 import { sendToMoonraker } from '../machine/klipper'
-import { CATALOG, catalogModel, profileFromCatalog } from '../machine/catalog'
+import { CATALOG, MACHINE_GUIDE, PROCESS_SELECTION, catalogModel, profileFromCatalog } from '../machine/catalog'
 import { sendJobTo } from '../machine/hosts'
 import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
@@ -677,6 +677,8 @@ export class Studio {
   }
   /** The machine catalog: current popular models of each type, with specs and how each one connects. */
   catalog(kind?: MachineKind) { return Promise.resolve(CATALOG.filter(m => !kind || m.kind === kind).map(m => ({ ...m }))) }
+  /** What a kind of machine is for, what it needs and what to ask before buying (equipment research). */
+  machineGuide(kind: MachineKind) { return Promise.resolve({ ...MACHINE_GUIDE[kind], selection: PROCESS_SELECTION }) }
   /** Add a machine from the catalog (its size, power and connection filled in) and make it the active one. */
   addCatalogMachine(id: string, name?: string, select = true) {
     return this.run(async () => {

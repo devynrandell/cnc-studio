@@ -82,9 +82,9 @@ export interface Tool {
 export interface LibraryLimits { max_through_mm: number; max_shank_mm: number; tools_in_rack: number; tools_total: number }
 export interface Feeds { rpm: number; feed: number; plunge: number; doc: number; stepover: number; chip_load_mm: number; note: string; source: string; formula: string }
 export type MachineKind = "router" | "mill" | "laser" | "plasma" | "printer";
-export interface LaserSettings { source?: "diode" | "co2" | "fiber"; power_w: number; s_max: number; dynamic_power: boolean; air_assist: boolean; kerf_mm: number }
+export interface LaserSettings { source?: "diode" | "co2" | "fiber" | "uv"; galvo?: boolean; power_w: number; s_max: number; dynamic_power: boolean; air_assist: boolean; kerf_mm: number }
 export interface PlasmaSettings { amps: number; kerf_mm: number; pierce_delay_s: number; pierce_height_mm: number; cut_height_mm: number; thc: boolean }
-export interface PrinterSettings { nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean; firmware: "marlin" | "klipper"; origin_center: boolean; direct_drive?: boolean }
+export interface PrinterSettings { nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean; firmware: "marlin" | "klipper"; origin_center: boolean; direct_drive?: boolean; process?: "fdm" | "resin" | "sls" }
 export interface MachineProfile {
   id?: string; kind?: MachineKind; laser?: LaserSettings; plasma?: PlasmaSettings; printer?: PrinterSettings;
   name: string; travel_mm: number[]; spindle_rpm: number[]; max_feed_mm_min: number; max_plunge_mm_min: number; rapid_mm_min: number; max_ramp_deg: number;
@@ -96,7 +96,10 @@ export type ConnMethod = "usb-grbl" | "wifi-fluidnc" | "moonraker" | "octoprint"
 export interface Connection { method: ConnMethod; host?: string; port?: number; api_key?: string; user?: string; password?: string }
 export interface CatalogModel {
   id: string; brand: string; model: string; kind: MachineKind; current: boolean; travel_mm: [number, number, number]; specs: string[]; controller: string;
-  connection: ConnMethod; port?: number; post: string; how: string; check?: string[]; source: string;
+  connection: ConnMethod; port?: number; post: string; how: string; check?: string[]; source: string; ref?: string; note?: string;
+}
+export interface MachineGuide {
+  materials: string; output: string; limitation: string; infrastructure: string; rfq: string[]; acceptance: string; safety: string; compare: string; selection: string;
 }
 export interface SimEvent { prog: number; seg: number; t: number; line: number; kind: "rapid" | "overload" | "plunge" | "holder" | "gouge" | "travel" | "spoilboard"; severity: "fail" | "warn"; at: [number, number, number]; value: number; area_mm2?: number; count: number }
 export interface ToolpathBit { kind: string; diameter: number; flute_length: number; stickout: number; shank: number; angle: number | null }

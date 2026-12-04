@@ -54,9 +54,10 @@ export const MACHINE_KINDS: { kind: MachineKind; label: string; blurb: string }[
   { kind: 'plasma', label: 'Plasma table', blurb: 'Cut sheet steel and aluminium' },
   { kind: 'printer', label: '3D printer', blurb: 'Print plastic parts layer by layer' },
 ]
-export type LaserSource = 'diode' | 'co2' | 'fiber'
+export type LaserSource = 'diode' | 'co2' | 'fiber' | 'uv'
 export interface LaserSettings {
-  /** diode (blue), CO2 (tube) or fiber */ source?: LaserSource
+  /** diode (blue), CO2 (tube / RF), fiber (incl. MOPA) or UV */ source?: LaserSource
+  /** galvo (mirror-scanned) head instead of a moving gantry: marks fast but takes jobs only from its maker's software */ galvo?: boolean
   /** optical output power, W */ power_w: number
   /** the controller's S value for 100% power (GRBL $30) */ s_max: number
   /** M4 dynamic power (power follows speed in corners) instead of M3 constant */ dynamic_power: boolean
@@ -71,7 +72,9 @@ export interface PrinterSettings {
   nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean
   firmware: 'marlin' | 'klipper'; /** bed origin in the centre (delta / some printers) */ origin_center: boolean
   /** extruder on the print head (true) or a Bowden tube (false) */ direct_drive?: boolean
+  /** fdm (filament, default), resin (SLA / MSLA vat) or sls (powder bed) — only filament printers are sliced here */ process?: PrintProcess
 }
+export type PrintProcess = 'fdm' | 'resin' | 'sls'
 
 /** How the app gets a job onto the machine. */
 export type ConnMethod =
@@ -154,7 +157,7 @@ export function validateMachine(m: MachineProfile): string[] {
   range(m.stock_margin_mm, 0, 100, 'Margin (mm)')
   range(m.max_feed_mm_min, 100, 60000, 'Top speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
   if (kind === 'router' || kind === 'mill') {
-    range(m.travel_mm?.[2], 20, 600, 'Z travel (mm)')
+    range(m.travel_mm?.[2], 20, kind === 'mill' ? 1000 : 600, 'Z travel (mm)')
     range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
     range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
     range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')
@@ -163,7 +166,7 @@ export function validateMachine(m: MachineProfile): string[] {
   if (kind === 'laser') {
     const l = m.laser
     if (!l) bad.push('Laser settings are missing')
-    else { if (l.source && !['diode', 'co2', 'fiber'].includes(l.source)) bad.push('Laser type must be diode, CO2 or fiber')
+    else { if (l.source && !['diode', 'co2', 'fiber', 'uv'].includes(l.source)) bad.push('Laser type must be diode, CO2, fiber or UV')
       range(l.power_w, 0.5, 200, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
   }
   if (kind === 'plasma') {
@@ -177,7 +180,8 @@ export function validateMachine(m: MachineProfile): string[] {
     if (!p) bad.push('Printer settings are missing')
     else { range(p.nozzle_mm, 0.1, 2, 'Nozzle size (mm)'); if (![1.75, 2.85, 3].includes(p.filament_mm)) bad.push('Filament must be 1.75, 2.85 or 3 mm')
       range(p.hotend_max_c, 150, 500, 'Hotend max temperature (°C)'); range(p.bed_max_c, 0, 150, 'Bed max temperature (°C)')
-      if (!['marlin', 'klipper'].includes(p.firmware)) bad.push('Firmware must be Marlin or Klipper') }
+      if (!['marlin', 'klipper'].includes(p.firmware)) bad.push('Firmware must be Marlin or Klipper')
+      if (p.process && !['fdm', 'resin', 'sls'].includes(p.process)) bad.push('Print process must be filament, resin or powder') }
   }
   if ((kind === 'router' || kind === 'mill') && Array.isArray(m.travel_mm) && (m.travel_mm[0]! - 2 * m.stock_margin_mm < 50 || m.travel_mm[1]! - 2 * m.stock_margin_mm < 50))
     bad.push('That margin leaves no room for a part on this work area')

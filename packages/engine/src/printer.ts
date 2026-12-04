@@ -204,6 +204,7 @@ export const layerSlicer = (layers: { z: number; region: Region }[], dx: number,
 export function planPrint(slice: Slicer, height: number, m: MachineProfile, opts: PrintOptions = {}): PrintPlan {
   if ((m.kind ?? 'router') !== 'printer' || !m.printer) throw new PrintError('The selected machine is not a 3D printer.')
   const pr = m.printer
+  if (pr.process === 'resin' || pr.process === 'sls') throw new PrintError(`${m.name} is a ${pr.process === 'resin' ? 'resin' : 'powder (SLS)'} printer. CNC Studio slices for filament printers — download the STL and prepare it in the printer maker's software (PreForm, CHITUBOX…).`)
   const fil = resolveFilament(opts.filament ?? 'pla')
   const nozzle = pr.nozzle_mm
   const h = opts.layer_height_mm ?? Math.min(QUALITY[opts.quality ?? 'normal'], pyRound(nozzle * 0.75, 2))

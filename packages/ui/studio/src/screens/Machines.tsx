@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { CatalogModel, ConnMethod, Connection, MachineKind, MachineProfile } from "../api/types";
+import type { CatalogModel, MachineGuide, ConnMethod, Connection, MachineKind, MachineProfile } from "../api/types";
 import { useApp } from "../state";
 
 const IN = 25.4;
@@ -50,6 +50,9 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
   const kind = m.kind ?? "router";
   const [models, setModels] = useState<CatalogModel[]>([]);
   useEffect(() => { api.catalog(kind).then(setModels).catch(() => setModels([])); }, [kind]);
+  const [guide, setGuide] = useState<MachineGuide | null>(null);
+  useEffect(() => { api.machineGuide(kind).then(setGuide).catch(() => setGuide(null)); }, [kind]);
+  const [find, setFind] = useState("");
   const model = models.find((x) => x.id === m.catalog_id) ?? null;
   // picking a model brings in all its specs: size, speeds, power, controller dialect and how it connects
   const pickModel = async (id: string) => {
@@ -60,7 +63,9 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
       setM({ ...p, id: m.id, name: keepName, connection: m.connection?.method === p.connection?.method ? { ...p.connection!, ...m.connection } : p.connection });
     } catch (e) { showError((e as Error).message); }
   };
-  const brands = [...new Set(models.map((x) => x.brand))];
+  const q = find.trim().toLowerCase();
+  const shown = q ? models.filter((x) => `${x.brand} ${x.model}`.toLowerCase().includes(q) || x.id === m.catalog_id) : models;
+  const brands = [...new Set(shown.map((x) => x.brand))];
   const set = (patch: Partial<MachineProfile>) => setM({ ...m, ...patch });
   const travel = (i: number, v: number) => { const t = [...m.travel_mm]; t[i] = v; set({ travel_mm: t }); };
   const cutter = kind === "router" || kind === "mill";
@@ -78,10 +83,11 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
           <input className="input" value={m.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} />
         </label>
         <label style={{ display: "grid", gap: 4, gridColumn: "1 / -1" }}>
-          <span className="small">Model <span className="dim">— pick yours to load its specs</span></span>
+          <span className="small">Model <span className="dim">— pick yours to load its specs ({models.length} {kinds.find((k) => k.kind === kind)?.label.toLowerCase() ?? "models"} listed)</span></span>
+          {models.length > 12 && <input className="input" placeholder="Search models (brand or name)…" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search models" />}
           <select className="input" value={m.catalog_id ?? ""} onChange={(e) => void pickModel(e.target.value)} aria-label="Machine model">
             <option value="">{models.length ? "My model isn't listed — I'll enter the specs" : "Loading models…"}</option>
-            {brands.map((b) => <optgroup key={b} label={b}>{models.filter((x) => x.brand === b).map((x) => (
+            {brands.map((b) => <optgroup key={b} label={b}>{shown.filter((x) => x.brand === b).map((x) => (
               <option key={x.id} value={x.id}>{x.brand} {x.model} — {x.travel_mm[0]} × {x.travel_mm[1]} mm{x.current ? "" : " (no longer sold)"}</option>))}</optgroup>)}
           </select>
         </label>
@@ -91,9 +97,21 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
           <div className="small"><span className="dim">Controller:</span> {model.controller} · <span className="dim">G-code:</span> {model.post.toUpperCase()} · <span className="dim">Connects:</span> {CONN[model.connection].label}</div>
           <div className="small dim">{model.how}</div>
           {model.check?.length ? <div className="small warn-text">⚠ The maker doesn't publish this clearly — measure and check: {model.check.join(", ")}.</div> : null}
-          <a className="small dim" href={model.source} target="_blank" rel="noreferrer">Specs source</a>
+          {model.note && <div className="small dim">ℹ {model.note}</div>}
+          <a className="small dim" href={model.source} target="_blank" rel="noreferrer">Specs source{model.ref ? ` (research ref ${model.ref})` : ""}</a>
           <div className="small ok-text">Specs loaded below — press Save to use them.</div>
         </div>}
+        {guide && <details className="guide-card" style={{ gridColumn: "1 / -1" }}>
+          <summary className="small">What a {kinds.find((k) => k.kind === kind)?.label.toLowerCase() ?? kind} needs — buying &amp; setup checklist</summary>
+          <div className="small"><span className="dim">Materials:</span> {guide.materials} · <span className="dim">Makes:</span> {guide.output}</div>
+          <div className="small"><span className="dim">Main limits:</span> {guide.limitation}</div>
+          <div className="small"><span className="dim">Shop needs:</span> {guide.infrastructure}</div>
+          <div className="small"><span className="dim">Ask the seller for:</span></div>
+          <ul>{guide.rfq.map((x) => <li key={x}>{x}</li>)}</ul>
+          <div className="small"><span className="dim">Before you accept it:</span> {guide.acceptance}</div>
+          <div className="small warn-text">⚠ {guide.safety}</div>
+          <div className="small dim">Comparing specs: {guide.compare} {guide.selection}</div>
+        </details>}
         <label style={{ display: "grid", gap: 4, gridColumn: "1 / -1" }}>
           <span className="small">{kind === "printer" ? "Build plate size" : "Bed size (work area)"} <span className="dim">— {kinds.find((k) => k.kind === kind)?.label}</span></span>
           <select className="input" value={preset ? `${preset.x}x${preset.y}` : "custom"} onChange={(e) => { const b = BEDS[kind].find((x) => `${x.x}x${x.y}` === e.target.value); if (b) set({ travel_mm: [b.x, b.y, m.travel_mm[2]!] }); }}>
@@ -120,9 +138,10 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
 
         {kind === "laser" && m.laser && <>
           <label className="field"><span>Laser type</span>
-            <select className="input" value={m.laser.source ?? "diode"} onChange={(e) => set({ laser: { ...m.laser!, source: e.target.value as "diode" | "co2" | "fiber" } })}>
-              <option value="diode">Diode (blue light)</option><option value="co2">CO2 (glass tube)</option><option value="fiber">Fiber</option>
+            <select className="input" value={m.laser.source ?? "diode"} onChange={(e) => set({ laser: { ...m.laser!, source: e.target.value as "diode" | "co2" | "fiber" | "uv" } })}>
+              <option value="diode">Diode (blue light)</option><option value="co2">CO2 (glass tube or RF)</option><option value="fiber">Fiber / MOPA</option><option value="uv">UV</option>
             </select></label>
+          <Check label="Galvo head" value={!!m.laser.galvo} onChange={(v) => set({ laser: { ...m.laser!, galvo: v } })} help="mirror-scanned marker (fiber / UV); takes jobs from its own software, so download the SVG" />
           <Num label="Laser power" unit="W" step={0.5} value={m.laser.power_w} onChange={(v) => set({ laser: { ...m.laser!, power_w: v } })} help="The optical output on the module's label (not the electrical input)." />
           <Num label="Full-power S value" value={m.laser.s_max} onChange={(v) => set({ laser: { ...m.laser!, s_max: v } })} help="GRBL setting $30 — usually 1000 or 255." />
           <Num label="Line width (kerf)" unit="mm" step={0.01} value={m.laser.kerf_mm} onChange={(v) => set({ laser: { ...m.laser!, kerf_mm: v } })} />
@@ -141,6 +160,13 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
         </>}
 
         {kind === "printer" && m.printer && <>
+          <label style={{ display: "grid", gap: 4 }}>
+            <span className="small">Print process</span>
+            <select className="input" value={m.printer.process ?? "fdm"} onChange={(e) => set({ printer: { ...m.printer!, process: e.target.value as "fdm" | "resin" | "sls" } })}>
+              <option value="fdm">Filament (FDM)</option><option value="resin">Resin (SLA / MSLA)</option><option value="sls">Powder (SLS)</option>
+            </select>
+          </label>
+          {(m.printer.process ?? "fdm") !== "fdm" && <div className="small warn-text" style={{ gridColumn: "1 / -1" }}>CNC Studio slices for filament printers. For this printer, download the STL and prepare it in the maker's software.</div>}
           <Num label="Nozzle" unit="mm" step={0.05} value={m.printer.nozzle_mm} onChange={(v) => set({ printer: { ...m.printer!, nozzle_mm: v } })} />
           <label style={{ display: "grid", gap: 4 }}>
             <span className="small">Filament</span>

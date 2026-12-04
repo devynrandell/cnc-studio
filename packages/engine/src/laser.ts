@@ -68,7 +68,7 @@ export function resolveLaserMaterial(name: string): LaserMaterial {
 }
 
 /** Effective power relative to a 10 W optical diode (CO2 watts cut less per watt than a diode's optical watts). */
-const powerFactor = (l: LaserSettings) => (l.power_w * ((l.source ?? 'diode') === 'co2' ? 0.6 : (l.source === 'fiber' ? 0.5 : 1))) / 10
+const powerFactor = (l: LaserSettings) => (l.power_w * ((l.source ?? 'diode') === 'co2' ? 0.6 : (l.source === 'fiber' || l.source === 'uv' ? 0.5 : 1))) / 10
 
 export interface LaserRecipe { feed: number; power_pct: number; passes: number; s: number }
 /** Starting settings for this laser, material and thickness. More power -> faster (capped at the machine's top speed). */

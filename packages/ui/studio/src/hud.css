@@ -399,6 +399,10 @@ button:not(.core-btn) { border-radius: 0; }
 .cad3d-props-inner h3 .dim { letter-spacing: 0; font-weight: 400; }
 .model-card { display: grid; gap: 4px; border: 1px solid var(--accent); padding: 10px 12px; background: rgba(63, 224, 255, .05); }
 .model-card ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
+.guide-card { display: grid; gap: 4px; border: 1px solid var(--line, rgba(255,255,255,.15)); padding: 8px 12px; }
+.guide-card[open] { gap: 6px; }
+.guide-card summary { cursor: pointer; color: var(--accent); }
+.guide-card ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .ok-text { color: var(--ok, #3ddc97); }
 .cad3d-views .btn, .cad3d-views button { min-height: 28px !important; padding: 2px 8px !important; font-size: 11px !important; letter-spacing: .06em; }
 .cad3d-props-inner .small, .cad3d-props-inner p, .cad3d-props-inner label { font-size: 12px; }

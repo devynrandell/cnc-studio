@@ -107,3 +107,49 @@ test('Studio: a catalog model loaded into an existing machine keeps its id and s
   expect(saved.id).toBe(m.id); expect(saved.catalog_id).toBe('shapeoko5pro-4x4'); expect(saved.connection.method).toBe('usb-grbl'); expect(saved.post).toBe('grbl')
   await expect(s.catalogProfile('nope')).rejects.toThrow(/not in the catalog/)
 })
+
+test('equipment research: every machine is in the catalog with its figures', () => {
+  const by = (id: string) => CATALOG.find(m => m.id === id)!
+  // 20 routers, 63 mills, 21 plasma tables, 26 lasers, 34 printers from the research all have an entry
+  const ids = ['stepcraft-q408', 'onefinity-elite-gen2-journeyman', 'shopbot-desktop-max', 'avid-pro60120', 'tormach-770mx', 'tormach-1500mx', 'syil-x9', 'dmg-cmx-1100v',
+    'haas-vf-1', 'haas-vf-12-50', 'haas-vf-6ss', 'haas-umc-1000ss', 'haas-mini-mill-edu', 'haas-tm-3p', 'haas-vm-6', 'crossfire-pro-max', 'shopsabre-sidekick-8', 'torchmate-4505',
+    'arclight-max-ultra-6x12', 'stv-sparx-pro10', 'xtool-f2-ultra-uv', 'commarker-b6', 'thunder-nova-63', 'trotec-speedy-100-cross', 'trotec-sp500', 'omtech-pro-3655',
+    'bambu-h3c', 'prusa-core-one-plus-gen2', 'creality-k1-se', 'formlabs-fuse-1-plus', 'formlabs-form-4bl', 'elegoo-saturn-4-ultra-16k']
+  for (const id of ids) expect(by(id)).toBeDefined()
+  expect(CATALOG.filter(m => m.brand === 'Haas').length).toBe(54)
+  expect(CATALOG.filter(m => m.brand === 'Formlabs').length).toBe(11)
+  expect(CATALOG.filter(m => m.brand === 'STV').length).toBe(8)
+  expect(CATALOG.length).toBeGreaterThanOrEqual(180)
+  // figures: Haas VF-12 travel 150 × 32 × 30 in, Tormach 1500MX feeds 1200 IPM, STEPCRAFT Q.408 600 mm/s travel
+  expect(by('haas-vf-12').travel_mm).toEqual([3810, 813, 762])
+  expect(profileFromCatalog(by('tormach-1500mx')).max_feed_mm_min).toBe(30480)
+  expect(profileFromCatalog(by('stepcraft-q408')).rapid_mm_min).toBe(36000)
+  expect(by('crossfire-xr').travel_mm).toEqual([1219, 2438, 102]); expect(by('crossfire-xr').check).toBeUndefined()
+  expect(profileFromCatalog(by('creality-k2-plus')).printer!.hotend_max_c).toBe(350)
+  expect(profileFromCatalog(by('xtool-f2-ultra-uv')).laser).toMatchObject({ source: 'uv', galvo: true, power_w: 5 })
+  expect(profileFromCatalog(by('formlabs-form-4')).printer!.process).toBe('resin')
+  expect(by('shopbot-desktop').post).toBe('shopbot')
+})
+
+test('ShopBot OpenSBP output: unit check, speeds per second, arcs as moves', async () => {
+  const { convertPost, postExtension } = await import('../src/cam/post')
+  const g = '( part )\nG21 G90 G17 G94\nG54\nG0 Z10\nM3 S18000\nG4 P3\nG0 X10 Y0\nG1 Z-2 F600\nG1 X20 F1200\nG2 X30 Y0 I5 J0\nG0 Z10\nM5\nM30\n'
+  const s = convertPost(g, 'shopbot')
+  expect(postExtension('shopbot')).toBe('sbp')
+  expect(s).toContain('IF %(25)=0 THEN GOTO UNIT_ERROR')
+  expect(s).toContain('TR,18000'); expect(s).toContain('C6'); expect(s).toContain('PAUSE 3'); expect(s).toContain('C7')
+  expect(s).toContain('J2,10,0'); expect(s).toContain('MS,10,10'); expect(s).toContain('MZ,-2'); expect(s).toContain('MS,20,20'); expect(s).toContain('M2,20,0')
+  expect(s).toContain('M2,30,0'); expect(s).not.toMatch(/G[0-3] /)
+  // the arc's middle passes over the top (CW from the left end around centre 25,0)
+  expect(s).toMatch(/M2,25,5\b/)
+})
+
+test('resin and powder printers are not sliced; mills may have up to 1000 mm Z', async () => {
+  const { planPrint, PrintError } = await import('../src/printer')
+  const p = profileFromCatalog(CATALOG.find(m => m.id === 'formlabs-form-4')!)
+  expect(() => planPrint({} as any, 10, p)).toThrow(/resin printer/)
+  expect(() => planPrint({} as any, 10, p)).toThrow(PrintError)
+  expect(validateMachine({ ...profileFromCatalog(CATALOG.find(m => m.id === 'haas-vf-6')!) })).toEqual([])
+  const r = profileFromCatalog(CATALOG.find(m => m.id === 'stepcraft-d420')!)
+  expect(validateMachine({ ...r, travel_mm: [298, 415, 700] }).join()).toMatch(/Z travel/)
+})

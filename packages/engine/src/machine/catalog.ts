@@ -2,6 +2,8 @@
 // job onto each one. Researched December 2026 from makers' spec pages (see `source`). Values marked in `check` were not
 // published by the maker in a form we could confirm — the app asks the user to check them.
 import { machinePreset, type ConnMethod, type MachineKind, type MachineProfile } from '../library'
+import { RESEARCH_MODELS, RESEARCH_PRINTER_UPDATES, RESEARCH_UPDATES } from './catalog-research'
+export { MACHINE_GUIDE, PROCESS_SELECTION, type MachineGuide } from './catalog-research'
 
 export interface CatalogModel {
   id: string
@@ -19,6 +21,8 @@ export interface CatalogModel {
   /** profile values that differ from the type's starting profile */ profile?: Partial<MachineProfile>
   /** settings the maker doesn't publish clearly — the user should check them */ check?: string[]
   source: string
+  /** source ID in the equipment research (R1, M4, L3…) */ ref?: string
+  /** caveat shown with the specs (historical catalog, secondary source, nominal size) */ note?: string
 }
 
 const TRIM = { spindle_rpm: [10000, 30000] as [number, number] }
@@ -27,7 +31,7 @@ const r = (id: string, brand: string, model: string, travel: [number, number, nu
   post: string, how: string, source: string, extra: Partial<CatalogModel> = {}): CatalogModel =>
   ({ id, brand, model, kind: 'router', current: true, travel_mm: travel, specs, controller, connection, post, how, source, profile: TRIM, ...extra })
 
-export const CATALOG: CatalogModel[] = [
+const BASE: CatalogModel[] = [
   // ------------------------------------------------------------------ CNC routers
   r('shapeoko5pro-2x2', 'Carbide 3D', 'Shapeoko 5 Pro 2×2', [623, 623, 155], ['Ball screws + HG15 linear rails', '65 mm router mount (Carbide Compact Router / Makita)'],
     'Carbide Motion (GRBL)', 'usb-grbl', 'grbl', GRBL_USB, 'https://carbide3d.com/shapeoko/shapeoko5pro-specs/'),
@@ -151,6 +155,18 @@ export const CATALOG: CatalogModel[] = [
     controller: 'Eastwood LCD controller', connection: 'file', post: 'grbl', how: 'Download the G-code here, copy it to a USB drive and load it on the table\'s controller.',
     source: 'https://fuhrmannmanagement.com/best-cnc-plasma-tables/', profile: { plasma: { amps: 40, kerf_mm: 1.5, pierce_delay_s: 0.5, pierce_height_mm: 3.8, cut_height_mm: 1.5, thc: false } }, check: ['Z travel'] },
 ]
+
+/** Every model: the original list (updated with the research figures) plus the research's other models, by type then brand. */
+const KIND_ORDER: MachineKind[] = ['router', 'mill', 'laser', 'plasma', 'printer']
+export const CATALOG: CatalogModel[] = [...BASE.map((m): CatalogModel => {
+  const u = RESEARCH_UPDATES[m.id], pu = RESEARCH_PRINTER_UPDATES[m.id]
+  if (!u && !pu) return m
+  const out: CatalogModel = { ...m, ...(u ?? {}) }
+  if (u?.check && !u.check.length) delete out.check
+  if (pu) out.profile = { ...(out.profile ?? {}), printer: { ...(m.profile?.printer ?? machinePreset('printer').printer!), ...pu } }
+  return out
+}), ...RESEARCH_MODELS].map((m, i) => ({ m, i }))
+  .sort((a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || a.m.brand.localeCompare(b.m.brand) || a.i - b.i).map(({ m }) => m)
 
 export function catalogFor(kind?: MachineKind): CatalogModel[] { return kind ? CATALOG.filter(m => m.kind === kind) : CATALOG }
 export function catalogModel(id: string): CatalogModel | undefined { return CATALOG.find(m => m.id === id) }

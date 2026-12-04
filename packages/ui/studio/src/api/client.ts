@@ -3,7 +3,7 @@
 import { StudioError, type RGBA } from "@cnc-studio/engine";
 import type { ImportResult, CadModel } from "../lib/cad";
 import { studio } from "../studio";
-import type { CatalogModel, Connection, CamResult, LaserTestResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
+import type { CatalogModel, MachineGuide, Connection, CamResult, LaserTestResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public refused = false) { super(message); }
@@ -101,6 +101,7 @@ export const api = {
   addMachine: (kind: MachineKind, name?: string) => call<MachineProfile>(() => studio().addMachine(kind, name)),
   selectMachine: (id: string) => call<MachineProfile>(() => studio().selectMachine(id)),
   catalog: (kind?: MachineKind) => call<CatalogModel[]>(() => studio().catalog(kind) as any),
+  machineGuide: (kind: MachineKind) => call<MachineGuide>(() => studio().machineGuide(kind) as any),
   catalogProfile: (id: string) => call<MachineProfile>(() => studio().catalogProfile(id) as any),
   addCatalogMachine: (id: string, name?: string) => call<MachineProfile>(() => studio().addCatalogMachine(id, name) as any),
   setConnection: (c: Connection, id?: string) => call<MachineProfile>(() => studio().setConnection(c, id) as any),
