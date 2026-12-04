@@ -7,14 +7,21 @@ const PALETTE = [0x5ab0ff, 0xf0a04b, 0x7fd18b, 0xd88cf0, 0xf27a7a, 0x6fd6d0, 0xe
 export const bodyColor = (i: number, c: string | null) => (c ? new THREE.Color(c).getHex() : PALETTE[i % PALETTE.length]!);
 
 /** three.js view of CAD bodies: Z up, orbit/pan/zoom, click to select (shift adds), a grid on Z0, edges drawn on top. */
-export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, onSnapshot }: {
-  bodies: BodyMesh[]; sketches?: SketchWire[]; selected: string[]; onSelect: (id: string | null, add: boolean) => void;
+export type PickRef = { p: [number, number, number]; n?: [number, number, number] };
+/** Picking edges or faces of one body (or any body, for "sketch on a face"). */
+export interface PickMode { kind: "edge" | "face"; bodyId: string | null; refs: PickRef[]; onPick: (ref: PickRef, bodyId: string) => void }
+const near = (a: number[], b: number[], tol: number) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!) < tol;
+
+export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, onSnapshot, pick }: {
+  bodies: BodyMesh[]; sketches?: SketchWire[]; pick?: PickMode | null; selected: string[]; onSelect: (id: string | null, add: boolean) => void;
   /** change to re-frame the camera on everything */ fitKey: number;
   /** receives a PNG data URL of the view after each redraw (for the project thumbnail) */ onSnapshot?: (png: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group; render: () => void } | null>(null);
   const sel = useRef(onSelect); sel.current = onSelect;
+  const pickRef = useRef(pick); pickRef.current = pick;
+  const bodiesRef = useRef(bodies); bodiesRef.current = bodies;
 
   useEffect(() => {
     const el = host.current!;
@@ -46,6 +53,22 @@ export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, o
       const r = renderer.domElement.getBoundingClientRect();
       const ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+      const pm = pickRef.current;
+      if (pm) {
+        const ok = (o: THREE.Object3D) => !pm.bodyId || o.userData.id === pm.bodyId;
+        if (pm.kind === "face") {
+          const hit = ray.intersectObjects(group.children.filter((o) => (o as THREE.Mesh).isMesh && ok(o)), false)[0];
+          const b = hit && bodiesRef.current.find((x) => x.id === hit.object.userData.id);
+          if (b && hit.faceIndex != null) { const i = hit.faceIndex * 3; const f = b.faces.find((g) => i >= g.start && i < g.start + g.count); if (f) pm.onPick({ p: f.p, n: f.n }, b.id); }
+        } else {
+          const box = new THREE.Box3().setFromObject(group); const size = box.getSize(new THREE.Vector3()).length() || 100;
+          ray.params.Line = { threshold: size / 120 };
+          const hit = ray.intersectObjects(group.children.filter((o) => (o as THREE.LineSegments).isLineSegments && o.userData.edgesOf && (!pm.bodyId || o.userData.edgesOf === pm.bodyId)), false)[0];
+          const b = hit && bodiesRef.current.find((x) => x.id === hit.object.userData.edgesOf);
+          if (b && hit.index != null) { const ed = b.edgeList.find((g) => hit.index! >= g.start && hit.index! < g.start + g.count); if (ed) pm.onPick({ p: ed.p }, b.id); }
+        }
+        return;
+      }
       const hit = ray.intersectObjects(group.children.filter((o) => (o as THREE.Mesh).isMesh), false)[0];
       sel.current(hit ? (hit.object.userData.id as string) : null, e.shiftKey || e.metaKey || e.ctrlKey);
     };
@@ -71,7 +94,22 @@ export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, o
       c.group.add(m);
       const eg = new THREE.BufferGeometry();
       eg.setAttribute("position", new THREE.BufferAttribute(b.edges, 3));
-      c.group.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: on ? 0x9fe0ff : 0x0d1218 })));
+      const picking = pick && (!pick.bodyId || pick.bodyId === b.id);
+      const ls = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: picking && pick!.kind === "edge" ? 0xbfe6ff : on ? 0x9fe0ff : 0x0d1218 }));
+      ls.userData.edgesOf = b.id;
+      c.group.add(ls);
+      // picked faces / edges in orange
+      if (picking) {
+        const size = Math.hypot(b.bbox[3] - b.bbox[0], b.bbox[4] - b.bbox[1], b.bbox[5] - b.bbox[2]), tol = Math.max(0.02, size * 0.01);
+        if (pick!.kind === "face") for (const f of b.faces.filter((f) => pick!.refs.some((r) => near(r.p, f.p, tol)))) {
+          const hg = new THREE.BufferGeometry(); hg.setAttribute("position", g.getAttribute("position")); hg.setIndex(new THREE.BufferAttribute(b.triangles.slice(f.start, f.start + f.count), 1));
+          c.group.add(new THREE.Mesh(hg, new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.75, depthTest: true, polygonOffset: true, polygonOffsetFactor: -1 })));
+        }
+        else for (const ed of b.edgeList.filter((ed) => pick!.refs.some((r) => near(r.p, ed.p, tol)))) {
+          const hg = new THREE.BufferGeometry(); hg.setAttribute("position", new THREE.BufferAttribute(b.edges.slice(ed.start * 3, (ed.start + ed.count) * 3), 3));
+          c.group.add(new THREE.LineSegments(hg, new THREE.LineBasicMaterial({ color: 0xff9a3c, depthTest: false })));
+        }
+      }
     });
     for (const w of sketches) {
       for (const [arr, col] of [[w.lines, selected.includes(w.id) ? 0xffd84a : 0xf0c040], [w.construction, 0x5aa0ff]] as const) {
@@ -82,7 +120,7 @@ export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, o
     }
     c.render();
     if (onSnapshot && bodies.length) { try { onSnapshot(c.renderer.domElement.toDataURL("image/png")); } catch { /* tainted or lost context */ } }
-  }, [bodies, sketches, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bodies, sketches, selected, pick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // frame everything
   useEffect(() => {

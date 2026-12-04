@@ -2,8 +2,8 @@
 // The replicad module is passed in after its WebAssembly kernel has been loaded (see initKernel), so the 22 MB kernel only
 // loads when someone opens the 3D CAD tab.
 import type * as Replicad from 'replicad'
-import { Cad3DError, liveBodies, validateDoc, type Doc3D, type Feature, type Place, type SketchPlane } from './doc'
-import { sketchProfiles, SketchError, type Loop, type Sketch } from './sketch'
+import { Cad3DError, liveBodies, validateDoc, type Axis, type Doc3D, type EdgeRef, type FaceRef, type Feature, type Place, type Vec3 } from './doc'
+import { sketchChain, sketchProfiles, SketchError, type Loop, type Sketch } from './sketch'
 
 type R = typeof Replicad
 type Shape = any
@@ -26,7 +26,12 @@ function why(e: unknown, f: Feature): Cad3DError {
   if (e instanceof SketchError) return new Cad3DError(`'${f.name}': ${e.message}`)
   const m = e instanceof Error ? e.message : ''
   const hint = f.type === 'boolean' || f.type === 'pocket' ? 'Check the bodies actually touch or overlap.' : f.type === 'import' ? 'The file may be damaged or not a solid.'
-    : f.type === 'revolve' ? 'The outline must not cross the axis.' : 'Check its sizes.'
+    : f.type === 'revolve' ? 'The outline must not cross the axis.'
+    : f.type === 'shell' ? 'The wall may be as thick as (or thicker than) a rounded edge or a thin part — try a thinner wall, or shell before filleting.'
+    : f.type === 'fillet' || f.type === 'chamfer' ? 'The size may be too big for the edges picked — try a smaller one.'
+    : f.type === 'draft' ? 'Pick side faces (not the top or bottom), and keep the angle small.'
+    : f.type === 'loft' ? 'Each sketch must be one closed outline, on a different level.'
+    : f.type === 'sweep' ? 'The profile must be a closed outline at the start of the path, and the path must not turn tighter than the profile is wide.' : 'Check its sizes.'
   return new Cad3DError(`'${f.name}' could not be built. ${hint}${m && !/^\d+$/.test(m) ? ` (${m.slice(0, 120)})` : ''}`)
 }
 
@@ -50,8 +55,16 @@ function revolve(R: R, pts: [number, number][]): Shape {
 // ------------------------------------------------------------------------------------------------ sketches
 export interface PlaneBasis { o: [number, number, number]; x: [number, number, number]; y: [number, number, number]; z: [number, number, number] }
 const v3 = (v: any): [number, number, number] => [v.x, v.y, v.z]
-export function planeBasis(name: SketchPlane, offset: number): PlaneBasis {
-  const p: any = kernel().makePlane(name, offset)
+type SketchF = Extract<Feature, { type: 'sketch' }>
+/** The sketch's plane as a replicad Plane, moved `extra` mm further along its normal. */
+function planeOf(skf: SketchF, extra = 0): any {
+  const R: any = kernel()
+  const d = skf.offset + extra
+  if (skf.plane === 'custom') { const b = skf.basis!; return new R.Plane(b.o.map((v, i) => v + b.z[i]! * d), b.x, b.z) }
+  return R.makePlane(skf.plane, d)
+}
+export function planeBasis(skf: SketchF): PlaneBasis {
+  const p = planeOf(skf)
   return { o: v3(p.origin), x: v3(p.xDir), y: v3(p.yDir), z: v3(p.zDir) }
 }
 const toWorld = (b: PlaneBasis, u: number, v: number): [number, number, number] => [0, 1, 2].map(i => b.o[i]! + u * b.x[i]! + v * b.y[i]!) as [number, number, number]
@@ -73,6 +86,63 @@ function sketchDrawing(R: R, sk: Sketch): any {
   }
   return all
 }
+/** An open or closed chain of lines/arcs as a 2D drawing (for sweep paths). */
+function chainDrawing(R: R, sk: Sketch): any {
+  const { segs, closed } = sketchChain(sk)
+  let pen: any = R.draw(segs[0]!.a)
+  for (const sg of segs) pen = sg.kind === 'line' ? pen.lineTo(sg.b) : pen.threePointsArcTo(sg.b, sg.mid)
+  return closed ? pen.close() : pen.done()
+}
+
+// ------------------------------------------------------------------------------------------------ picked edges and faces
+const dist3 = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+const diagOf = (sh: Shape) => { const [[a, b, c], [d, e, g]] = sh.boundingBox.bounds; return Math.hypot(d - a, e - b, g - c) }
+export const edgeMid = (e: any): Vec3 => v3(e.pointAt(0.5))
+/** A face's reference point (its centre of mass) and normal (at the middle of its surface, which works for curved faces too). */
+export const faceInfo = (f: any): { p: Vec3; n: Vec3 } => {
+  const p = v3(f.center)
+  let n: Vec3 = [0, 0, 1]
+  try { n = v3(f.normalAt()) } catch { try { n = v3(f.normalAt(f.center)) } catch { /* keep a default */ } }
+  return { p, n }
+}
+/** The shape's edges nearest to each picked point (a pick that no longer matches anything is reported). */
+function findEdges(sh: Shape, refs: EdgeRef[], what: string): any[] {
+  const edges: any[] = sh.edges, tol = Math.max(0.02, diagOf(sh) * 0.01)
+  return refs.map((r, i) => {
+    let best: any = null, bd = Infinity
+    for (const e of edges) { const d = dist3(edgeMid(e), r.p); if (d < bd) { bd = d; best = e } }
+    if (!best || bd > tol) throw new Cad3DError(`${what}: picked edge ${i + 1} isn't there any more (the shape changed). Pick the edges again.`)
+    return best
+  })
+}
+function findFaces(sh: Shape, refs: FaceRef[], what: string): any[] {
+  const faces: any[] = sh.faces, tol = Math.max(0.02, diagOf(sh) * 0.01)
+  return refs.map((r, i) => {
+    let best: any = null, bd = Infinity
+    for (const f of faces) {
+      const fi = faceInfo(f)
+      const d = dist3(fi.p, r.p) + (fi.n[0] * r.n[0] + fi.n[1] * r.n[1] + fi.n[2] * r.n[2] < 0.9 ? 1e3 : 0)
+      if (d < bd) { bd = d; best = f }
+    }
+    if (!best || bd > tol) throw new Cad3DError(`${what}: picked face ${i + 1} isn't there any more (the shape changed). Pick the faces again.`)
+    return best
+  })
+}
+const AXIS: Record<Axis, Vec3> = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] }
+
+/** Turn a tool built along +Z (from the origin) so +Z points along `d`, then move it to `at`. */
+function orientZ(s: Shape, d: Vec3, at: Vec3): Shape {
+  const L = Math.hypot(...d), n: Vec3 = [d[0] / L, d[1] / L, d[2] / L]
+  const dot = n[2]
+  let out = s
+  if (dot < 1 - 1e-9) {
+    let ax: Vec3 = [-n[1], n[0], 0]                  // z × n
+    if (Math.hypot(...ax) < 1e-9) ax = [1, 0, 0]
+    out = out.rotate((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI, [0, 0, 0], ax)
+  }
+  return out.translate(at)
+}
+
 /** Every sketch line in 3D (construction included), for drawing the sketch in the 3D view. */
 function sketchLines(sk: Sketch, b: PlaneBasis): { lines: Float32Array; construction: Float32Array } {
   const pts = new Map(sk.points.map(p => [p.id, p]))
@@ -118,7 +188,7 @@ async function makeFeatureShape(R: R, f: Feature): Promise<Shape> {
       if (f.scale && f.scale !== 1) s = s.scale(f.scale, [0, 0, 0])
       importCache.set(key, s)
     }
-    return place(s, f.place)
+    return place(s.clone(), f.place)
   }
   throw new Cad3DError('Not a body feature.')
 }
@@ -126,6 +196,8 @@ async function makeFeatureShape(R: R, f: Feature): Promise<Shape> {
 export interface BodyMesh {
   id: string; name: string; color: string | null
   vertices: Float32Array; normals: Float32Array; triangles: Uint32Array; edges: Float32Array
+  /** which triangles (index offsets into `triangles`) and edge lines (float offsets into `edges`) belong to each face / edge, with the point used to pick it again */
+  faces: { start: number; count: number; p: Vec3; n: Vec3 }[]; edgeList: { start: number; count: number; p: Vec3 }[]
   bbox: [number, number, number, number, number, number]; volume_mm3: number
 }
 export interface SketchWire { id: string; name: string; basis: PlaneBasis; lines: Float32Array; construction: Float32Array }
@@ -151,13 +223,13 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
         if ((f.type === 'pocket' || f.mode !== 'new') && !target) throw new Cad3DError(`'${f.name}': the body it changes failed to build.`)
         let solid: Shape
         if (f.type === 'pad') {
-          const start = skf.offset + (f.symmetric ? -f.length / 2 : f.reversed ? -f.length : 0)
-          solid = drawing.sketchOnPlane(skf.plane, start).extrude(f.length)
+          const start = f.symmetric ? -f.length / 2 : f.reversed ? -f.length : 0
+          solid = drawing.sketchOnPlane(planeOf(skf, start)).extrude(f.length)
         } else if (f.type === 'pocket') {
           const d = f.through ? bboxDiag(target) * 2 + 10 : f.depth
-          solid = drawing.sketchOnPlane(skf.plane, skf.offset + (f.reversed ? 0 : -d)).extrude(d)
+          solid = drawing.sketchOnPlane(planeOf(skf, f.reversed ? 0 : -d)).extrude(d)
         } else {
-          const b = planeBasis(skf.plane, skf.offset)
+          const b = planeBasis(skf)
           let origin = b.o, dir = f.axis === 'v' ? b.y : b.x
           if (f.axis !== 'h' && f.axis !== 'v') {
             const ln = skf.sketch.geoms.find(g => g.id === f.axis)
@@ -168,11 +240,85 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
             const q2 = toWorld(b, p2.x, p2.y)
             dir = [q2[0] - origin[0], q2[1] - origin[1], q2[2] - origin[2]]
           }
-          solid = drawing.sketchOnPlane(skf.plane, skf.offset).revolve(dir, { origin, angle: f.angle })
+          solid = drawing.sketchOnPlane(planeOf(skf)).revolve(dir, { origin, angle: f.angle })
         }
         const mode = f.type === 'pocket' ? 'cut' : f.mode
         if (mode === 'new') shapes.set(f.id, solid)
         else shapes.set(f.target!, mode === 'join' ? target.fuse(solid) : target.cut(solid))
+        continue
+      }
+      if (f.type === 'fillet' || f.type === 'chamfer' || f.type === 'shell' || f.type === 'draft' || f.type === 'hole' || f.type === 'linear_pattern' || f.type === 'polar_pattern' || f.type === 'mirror') {
+        const target = shapes.get(f.target)
+        if (!target) throw new Cad3DError(`'${f.name}': the body it changes failed to build.`)
+        let out: Shape = target
+        if (f.type === 'fillet' || f.type === 'chamfer') {
+          if (!f.edges.length) throw new Cad3DError(`'${f.name}': pick the edges to ${f.type === 'fillet' ? 'round' : 'bevel'} (click them in the 3D view).`)
+          const picked = findEdges(target, f.edges, `'${f.name}'`)
+          const size = f.type === 'fillet' ? f.radius : f.distance
+          const pick = (e: any) => (picked.some(p => p.isSame(e)) ? size : null)
+          out = f.type === 'fillet' ? target.fillet(pick) : target.chamfer(pick)
+        } else if (f.type === 'shell') {
+          if (!f.faces.length) throw new Cad3DError(`'${f.name}': pick the face(s) to leave open (click them in the 3D view).`)
+          const picked = findFaces(target, f.faces, `'${f.name}'`)
+          out = target.shell(f.thickness, (ff: any) => ff.when(({ element }: any) => picked.some(p => p.isSame(element))))
+        } else if (f.type === 'draft') {
+          if (!f.faces.length) throw new Cad3DError(`'${f.name}': pick the faces to taper (click them in the 3D view).`)
+          const picked = findFaces(target, f.faces, `'${f.name}'`)
+          const oc: any = R.getOC()
+          const ax = AXIS[f.pull].map(v => (f.reversed ? -v : v)) as Vec3
+          const dir = new oc.gp_Dir(ax[0], ax[1], ax[2])
+          const pln = new oc.gp_Pln(new oc.gp_Pnt(ax[0] * f.neutral * (f.reversed ? -1 : 1), ax[1] * f.neutral * (f.reversed ? -1 : 1), ax[2] * f.neutral * (f.reversed ? -1 : 1)), dir)
+          const api = new oc.BRepOffsetAPI_DraftAngle(target.wrapped)
+          for (const fc of picked) api.Add(fc.wrapped, dir, (f.angle * Math.PI) / 180, pln, true)
+          api.Build(new oc.Message_ProgressRange())
+          if (!api.IsDone()) throw new Cad3DError(`'${f.name}': the taper didn't work on those faces. Pick side faces (not the top or bottom).`)
+          out = (R as any).cast(api.Shape())
+        } else if (f.type === 'hole') {
+          const skf = sketches.get(f.sketch)
+          if (!skf) throw new Cad3DError(`'${f.name}': its sketch is missing.`)
+          const b = planeBasis(skf)
+          const pts = new Map(skf.sketch.points.map(p => [p.id, p]))
+          const centres = skf.sketch.geoms.filter(g => g.kind === 'circle' && !g.construction).map(g => pts.get((g as { c: string }).c)!)
+          if (!centres.length) throw new Cad3DError(`'${f.name}': draw a circle in '${skf.name}' where each hole goes (only its centre is used).`)
+          const D = f.through ? diagOf(target) * 2 + 10 : f.depth, r = f.diameter / 2, e = 0.01
+          const prof: [number, number][] = f.kind === 'counterbore' ? [[0, -e], [f.cb_diameter! / 2, -e], [f.cb_diameter! / 2, f.cb_depth!], [r, f.cb_depth!], [r, D], [0, D]]
+            : f.kind === 'countersink' ? (() => { const R2 = f.cs_diameter! / 2, h = (R2 - r) / Math.tan(((f.cs_angle! / 2) * Math.PI) / 180); return [[0, -e], [R2, -e], [R2, 0], [r, h], [r, D], [0, D]] as [number, number][] })()
+            : [[0, -e], [r, -e], [r, D], [0, D]]
+          const into: Vec3 = [-b.z[0], -b.z[1], -b.z[2]]
+          for (const c of centres) {
+            const at = [0, 1, 2].map(i => b.o[i]! + c.x * b.x[i]! + c.y * b.y[i]!) as Vec3
+            out = out.cut(orientZ(revolve(R, prof), into, at))
+          }
+        } else if (f.type === 'linear_pattern') {
+          const L = Math.hypot(...f.dir), u = f.dir.map(v => v / L) as Vec3
+          for (let k = 1; k < f.count; k++) out = out.fuse(target.clone().translate(u.map(v => v * f.spacing * k) as Vec3))
+        } else if (f.type === 'polar_pattern') {
+          const step = f.angle >= 360 ? 360 / f.count : f.angle / (f.count - 1)
+          for (let k = 1; k < f.count; k++) out = out.fuse(target.clone().rotate(step * k, f.center, AXIS[f.axis]))
+        } else {
+          const origin: Vec3 = f.plane === 'XY' ? [0, 0, f.offset] : f.plane === 'XZ' ? [0, f.offset, 0] : [f.offset, 0, 0]
+          out = out.fuse(target.clone().mirror(f.plane, origin))
+        }
+        shapes.set(f.target, out)
+        continue
+      }
+      if (f.type === 'loft' || f.type === 'sweep') {
+        const get = (id: string) => { const s2 = sketches.get(id); if (!s2) throw new Cad3DError(`'${f.name}': a sketch it uses is missing.`); return s2 }
+        let solid: Shape
+        if (f.type === 'loft') {
+          const placed = f.sketches.map(id => { const s2 = get(id); return sketchDrawing(R, s2.sketch).sketchOnPlane(planeOf(s2)) })
+          solid = placed[0].loftWith(placed.slice(1), { ruled: !!f.ruled })
+        } else {
+          const prof = get(f.profile), path = get(f.path)
+          const pd = sketchDrawing(R, prof.sketch)
+          solid = chainDrawing(R, path.sketch).sketchOnPlane(planeOf(path)).sweepSketch((plane: any, origin: any) => pd.sketchOnPlane(plane, origin))
+        }
+        if (f.mode === 'new') shapes.set(f.id, solid)
+        else {
+          const target = shapes.get(f.target!)
+          if (!target) throw new Cad3DError(`'${f.name}': the body it changes failed to build.`)
+          shapes.set(f.target!, f.mode === 'join' ? target.fuse(solid) : target.cut(solid))
+        }
         continue
       }
       if (f.type === 'boolean') {
@@ -192,7 +338,7 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
 /** Sketches as 3D lines for the viewer. */
 export function sketchWires(doc: Doc3D) {
   return doc.features.filter((f): f is Extract<Feature, { type: 'sketch' }> => f.type === 'sketch' && !f.hidden).map(f => {
-    const b = planeBasis(f.plane, f.offset)
+    const b = planeBasis(f)
     return { id: f.id, name: f.name, basis: b, ...sketchLines(f.sketch, b) }
   })
 }
@@ -214,9 +360,14 @@ export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft'):
       const [[x0, y0, z0], [x1, y1, z1]] = s.boundingBox.bounds
       let vol = 0
       try { vol = R.measureVolume(s) } catch { /* meshes from STL have no volume */ }
+      const fById = new Map<number, any>(), eById = new Map<number, any>()
+      for (const fc of s.faces) fById.set(fc.hashCode, fc)
+      for (const ed of s.edges) eById.set(ed.hashCode, ed)
+      const faces = m.faceGroups.map((g: any) => { const fc = fById.get(g.faceId); const fi = fc ? faceInfo(fc) : { p: [0, 0, 0] as Vec3, n: [0, 0, 1] as Vec3 }; return { start: g.start, count: g.count, ...fi } })
+      const edgeList = e.edgeGroups.map((g: any) => { const ed = eById.get(g.edgeId); return { start: g.start, count: g.count, p: ed ? edgeMid(ed) : [0, 0, 0] as Vec3 } })
       bodies.push({ id, name: f.name, color: f.color ?? null, vertices: Float32Array.from(m.vertices), normals: Float32Array.from(m.normals), triangles: Uint32Array.from(m.triangles),
-        edges: Float32Array.from(e.lines), bbox: [x0, y0, z0, x1, y1, z1], volume_mm3: Math.round(vol * 100) / 100 })
-    } catch (e) { errors.push({ id, message: `'${f.name}' could not be shown (${e instanceof Error ? e.message : 'meshing failed'}).` }) }
+        edges: Float32Array.from(e.lines), faces, edgeList, bbox: [x0, y0, z0, x1, y1, z1], volume_mm3: Math.round(vol * 100) / 100 })
+    } catch (e) { errors.push({ id, message: `'${f.name}' could not be shown (${e instanceof Error ? e.message : String((e as any)?.message ?? 'meshing failed')}).` }) }
   }
   let sketches: SketchWire[] = []
   try { sketches = sketchWires(doc) } catch { /* drawn next time */ }

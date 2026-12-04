@@ -11,11 +11,28 @@ export type Primitive =
   | { kind: 'tube'; r: number; wall: number; h: number }
 
 interface Base { id: string; name: string; hidden?: boolean; color?: string }
-export type SketchPlane = 'XY' | 'XZ' | 'YZ'
+export type SketchPlane = 'XY' | 'XZ' | 'YZ' | 'custom'
+/** A plane in space: origin, x direction and normal (for sketches put on a face). */
+export interface Basis { o: Vec3; x: Vec3; z: Vec3 }
+/** An edge or face picked in the 3D view, remembered by a point on it (its middle) so it can be found again after a rebuild. */
+export interface EdgeRef { p: Vec3 }
+export interface FaceRef { p: Vec3; n: Vec3 }
+export type Axis = 'X' | 'Y' | 'Z'
 /** What a pad or revolve does: make a new body, join into an existing one, or cut from it. */
 export type BodyMode = 'new' | 'join' | 'cut'
 export type Feature =
-  | (Base & { type: 'sketch'; plane: SketchPlane; /** along the plane's normal, mm */ offset: number; sketch: Sketch })
+  | (Base & { type: 'sketch'; plane: SketchPlane; /** for plane 'custom' (sketch on a face) */ basis?: Basis; /** along the plane's normal, mm */ offset: number; sketch: Sketch })
+  | (Base & { type: 'fillet'; target: string; edges: EdgeRef[]; radius: number })
+  | (Base & { type: 'chamfer'; target: string; edges: EdgeRef[]; distance: number })
+  | (Base & { type: 'shell'; target: string; /** faces left open */ faces: FaceRef[]; thickness: number })
+  | (Base & { type: 'draft'; target: string; faces: FaceRef[]; angle: number; pull: Axis; reversed?: boolean; /** neutral plane position along the pull axis */ neutral: number })
+  | (Base & { type: 'hole'; target: string; /** the centres of this sketch's circles */ sketch: string; diameter: number; depth: number; through?: boolean
+      kind: 'simple' | 'counterbore' | 'countersink'; cb_diameter?: number; cb_depth?: number; cs_diameter?: number; cs_angle?: number })
+  | (Base & { type: 'linear_pattern'; target: string; dir: Vec3; count: number; spacing: number })
+  | (Base & { type: 'polar_pattern'; target: string; axis: Axis; center: Vec3; count: number; angle: number })
+  | (Base & { type: 'mirror'; target: string; plane: 'XY' | 'XZ' | 'YZ'; offset: number })
+  | (Base & { type: 'loft'; sketches: string[]; ruled?: boolean; mode: BodyMode; target?: string })
+  | (Base & { type: 'sweep'; profile: string; path: string; mode: BodyMode; target?: string })
   | (Base & { type: 'pad'; sketch: string; length: number; reversed?: boolean; symmetric?: boolean; mode: BodyMode; target?: string })
   | (Base & { type: 'pocket'; sketch: string; depth: number; through?: boolean; reversed?: boolean; target: string })
   | (Base & { type: 'revolve'; sketch: string; /** 'h' sketch X axis, 'v' sketch Y axis, or a construction line id */ axis: string; angle: number; mode: BodyMode; target?: string })
@@ -46,9 +63,14 @@ const vec = (v: unknown, lo: number, hi: number, what: string) => {
 }
 
 /** Does this feature make a new body (rather than change one, or being a sketch)? */
-export const makesBody = (f: Feature) => f.type === 'primitive' || f.type === 'import' || ((f.type === 'pad' || f.type === 'revolve') && f.mode === 'new')
+export const makesBody = (f: Feature) => f.type === 'primitive' || f.type === 'import' || ((f.type === 'pad' || f.type === 'revolve' || f.type === 'loft' || f.type === 'sweep') && f.mode === 'new')
+const MODIFIERS = ['boolean', 'pocket', 'fillet', 'chamfer', 'shell', 'draft', 'hole', 'linear_pattern', 'polar_pattern', 'mirror'] as const
 /** The body a feature changes, if it changes one. */
-export const changesBody = (f: Feature): string | null => (f.type === 'boolean' || f.type === 'pocket' ? f.target : (f.type === 'pad' || f.type === 'revolve') && f.mode !== 'new' ? f.target ?? null : null)
+export const changesBody = (f: Feature): string | null => ((MODIFIERS as readonly string[]).includes(f.type) ? (f as { target: string }).target
+  : (f.type === 'pad' || f.type === 'revolve' || f.type === 'loft' || f.type === 'sweep') && f.mode !== 'new' ? f.target ?? null : null)
+/** Sketches a feature uses. */
+export const sketchesUsed = (f: Feature): string[] => f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve' || f.type === 'hole' ? [f.sketch]
+  : f.type === 'loft' ? f.sketches : f.type === 'sweep' ? [f.profile, f.path] : []
 
 /** Bodies that exist after the whole feature list (ids of the features that made them). */
 export function liveBodies(doc: Doc3D): string[] {
@@ -75,10 +97,55 @@ export function validateDoc(doc: unknown): Doc3D {
       vec(f.place?.at, -1e5, 1e5, `${f.name}: position`); vec(f.place?.rot, -3600, 3600, `${f.name}: rotation`)
     }
     if (f.type === 'sketch') {
-      if (!['XY', 'XZ', 'YZ'].includes(f.plane)) throw new Cad3DError(`${f.name}: choose the XY, XZ or YZ plane.`)
+      if (!['XY', 'XZ', 'YZ', 'custom'].includes(f.plane)) throw new Cad3DError(`${f.name}: choose the XY, XZ or YZ plane.`)
+      if (f.plane === 'custom') {
+        vec(f.basis?.o, -1e5, 1e5, `${f.name}: plane origin`); vec(f.basis?.x, -1, 1, `${f.name}: plane direction`); vec(f.basis?.z, -1, 1, `${f.name}: plane normal`)
+        const [x, z] = [f.basis!.x, f.basis!.z], nx = Math.hypot(...x), nz = Math.hypot(...z), dot = x[0] * z[0] + x[1] * z[1] + x[2] * z[2]
+        if (Math.abs(nx - 1) > 1e-3 || Math.abs(nz - 1) > 1e-3 || Math.abs(dot) > 1e-3) throw new Cad3DError(`${f.name}: its plane is damaged — put the sketch on the face again.`)
+      }
       num(f.offset, -1e5, 1e5, `${f.name}: offset`)
       try { validateSketch(f.sketch) } catch (e) { throw new Cad3DError(`${f.name}: ${(e as Error).message}`) }
       sketches.add(f.id)
+      continue
+    }
+    const needTarget = (t: string | undefined, what: string) => { if (!t || !live.has(t)) throw new Cad3DError(`${f.name}: choose the body it ${what}.`) }
+    if (f.type === 'fillet' || f.type === 'chamfer' || f.type === 'shell' || f.type === 'draft') {
+      needTarget(f.target, 'changes')
+      const refs: { p: Vec3; n?: Vec3 }[] = f.type === 'fillet' || f.type === 'chamfer' ? f.edges : f.faces
+      if (!Array.isArray(refs) || refs.length > 500) throw new Cad3DError(`${f.name}: too many edges or faces picked.`)
+      refs.forEach(r => { vec(r.p, -1e6, 1e6, `${f.name}: picked point`); if (r.n) vec(r.n, -1.001, 1.001, `${f.name}: picked direction`) })
+      if (f.type === 'fillet') num(f.radius, 0.001, 1e4, `${f.name}: radius`)
+      if (f.type === 'chamfer') num(f.distance, 0.001, 1e4, `${f.name}: size`)
+      if (f.type === 'shell') num(f.thickness, -1e3, 1e3, `${f.name}: thickness`)
+      if (f.type === 'draft') { num(f.angle, -60, 60, `${f.name}: angle`); num(f.neutral, -1e5, 1e5, `${f.name}: neutral plane`); if (!['X', 'Y', 'Z'].includes(f.pull)) throw new Cad3DError(`${f.name}: choose X, Y or Z.`) }
+      continue
+    }
+    if (f.type === 'hole') {
+      needTarget(f.target, 'drills into')
+      if (!sketches.has(f.sketch)) throw new Cad3DError(`${f.name}: its sketch no longer exists.`)
+      num(f.diameter, 0.01, 1e4, `${f.name}: diameter`)
+      if (!f.through) num(f.depth, 0.01, 1e5, `${f.name}: depth`)
+      if (!['simple', 'counterbore', 'countersink'].includes(f.kind)) throw new Cad3DError(`${f.name}: unknown hole type.`)
+      if (f.kind === 'counterbore') { num(f.cb_diameter, f.diameter + 0.01, 1e4, `${f.name}: counterbore diameter`); num(f.cb_depth, 0.01, 1e4, `${f.name}: counterbore depth`) }
+      if (f.kind === 'countersink') { num(f.cs_diameter, f.diameter + 0.01, 1e4, `${f.name}: countersink diameter`); num(f.cs_angle, 60, 120, `${f.name}: countersink angle`) }
+      continue
+    }
+    if (f.type === 'linear_pattern' || f.type === 'polar_pattern' || f.type === 'mirror') {
+      needTarget(f.target, 'copies')
+      if (f.type === 'linear_pattern') { vec(f.dir, -1, 1, `${f.name}: direction`); if (Math.hypot(...f.dir) < 1e-6) throw new Cad3DError(`${f.name}: choose a direction.`); num(f.count, 2, 200, `${f.name}: count`); num(f.spacing, -1e5, 1e5, `${f.name}: spacing`) }
+      if (f.type === 'polar_pattern') { if (!['X', 'Y', 'Z'].includes(f.axis)) throw new Cad3DError(`${f.name}: choose X, Y or Z.`); vec(f.center, -1e5, 1e5, `${f.name}: centre`); num(f.count, 2, 360, `${f.name}: count`); num(f.angle, 0.1, 360, `${f.name}: angle`) }
+      if (f.type === 'mirror') { if (!['XY', 'XZ', 'YZ'].includes(f.plane)) throw new Cad3DError(`${f.name}: choose a mirror plane.`); num(f.offset, -1e5, 1e5, `${f.name}: offset`) }
+      if ((f.type === 'linear_pattern' || f.type === 'polar_pattern') && !Number.isInteger(f.count)) throw new Cad3DError(`${f.name}: the count must be a whole number.`)
+      continue
+    }
+    if (f.type === 'loft' || f.type === 'sweep') {
+      const used = sketchesUsed(f)
+      if (f.type === 'loft' && (!Array.isArray(f.sketches) || f.sketches.length < 2 || f.sketches.length > 20)) throw new Cad3DError(`${f.name}: a loft needs 2 to 20 sketches.`)
+      if (used.some(id => !sketches.has(id))) throw new Cad3DError(`${f.name}: one of its sketches no longer exists.`)
+      if (f.type === 'sweep' && f.profile === f.path) throw new Cad3DError(`${f.name}: the profile and the path must be different sketches.`)
+      if (!['new', 'join', 'cut'].includes(f.mode)) throw new Cad3DError(`${f.name}: unknown mode.`)
+      if (f.mode !== 'new') needTarget(f.target, f.mode === 'cut' ? 'cuts into' : 'joins')
+      else live.add(f.id)
       continue
     }
     if (f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve') {
@@ -130,7 +197,8 @@ export function deleteFeature(doc: Doc3D, id: string): Doc3D {
   const features: Feature[] = []
   for (const f of doc.features) {
     if (gone.has(f.id)) continue
-    const uses = f.type === 'boolean' ? [f.target, ...f.tools] : f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve' ? [f.sketch, ...(f.target ? [f.target] : [])] : []
+    const t = changesBody(f)
+    const uses = f.type === 'boolean' ? [f.target, ...f.tools] : [...sketchesUsed(f), ...(t ? [t] : [])]
     if (uses.some(u => gone.has(u))) { gone.add(f.id); continue }
     features.push(f)
   }

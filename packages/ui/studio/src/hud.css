@@ -317,3 +317,5 @@ button:not(.core-btn) { border-radius: 0; }
 .sketcher-hint { padding: 4px 8px; border-top: 1px solid var(--line, #22313f); min-height: 26px; }
 .sk-dim { cursor: pointer; }
 @media (max-width: 900px) { .sketcher-body { grid-template-columns: 1fr; } .sketcher-side { border-right: 0; border-bottom: 1px solid var(--line, #22313f); } }
+.cad3d-pickbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #ff9a3c; background: rgba(255, 154, 60, .08); }
+.cad3d-pickbar .btn { margin-left: auto; min-height: 34px; padding: 4px 12px; }

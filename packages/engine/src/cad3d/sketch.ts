@@ -289,3 +289,37 @@ export function sketchProfiles(s: Sketch): Profile[] {
   })
   return out
 }
+
+/** The sketch's lines and arcs as one connected chain (open or closed), in order — for sweep paths. */
+export function sketchChain(s: Sketch): { segs: Seg[]; closed: boolean } {
+  const pt = ptOf(s)
+  const segs: Seg[] = []
+  for (const g of s.geoms) {
+    if (g.construction || g.kind === 'circle') continue
+    if (g.kind === 'line') { const a = pt(g.p1), b = pt(g.p2); segs.push({ kind: 'line', a: [a.x, a.y], b: [b.x, b.y] }); continue }
+    const c = pt(g.c), a = pt(g.s), b = pt(g.e)
+    const [a0, a1] = arcAngles(c, a, b)
+    const r = Math.hypot(a.x - c.x, a.y - c.y), m = (a0 + a1) / 2
+    segs.push({ kind: 'arc', a: [a.x, a.y], b: [c.x + r * Math.cos(a1), c.y + r * Math.sin(a1)], mid: [c.x + r * Math.cos(m), c.y + r * Math.sin(m)], c: [c.x, c.y], r })
+  }
+  if (!segs.length) throw new SketchError('The path sketch needs lines or arcs.')
+  const at = new Map<string, number[]>()
+  segs.forEach((sg, i) => { for (const p of [sg.a, sg.b]) { const k = q(p[0], p[1]); at.set(k, [...(at.get(k) ?? []), i]) } })
+  const ends = [...at.entries()].filter(([, l]) => l.length === 1)
+  if ([...at.values()].some(l => l.length > 2) || (ends.length !== 0 && ends.length !== 2)) throw new SketchError('The path must be one connected line (no branches or gaps).')
+  const used = new Uint8Array(segs.length)
+  let cur = ends.length ? ends[0]![1][0]! : 0
+  let from = ends.length ? ends[0]![0].split(',').map(v => +v / 1e4) as [number, number] : segs[0]!.a
+  const chain: Seg[] = []
+  for (;;) {
+    used[cur] = 1
+    let sg = segs[cur]!
+    if (q(sg.a[0], sg.a[1]) !== q(from[0], from[1])) sg = sg.kind === 'line' ? { kind: 'line', a: sg.b, b: sg.a } : { ...sg, a: sg.b, b: sg.a }
+    chain.push(sg); from = sg.b
+    const next = (at.get(q(from[0], from[1])) ?? []).find(j => !used[j])
+    if (next === undefined) break
+    cur = next
+  }
+  if (chain.length !== segs.length) throw new SketchError('The path must be one connected line (no separate pieces).')
+  return { segs: chain, closed: ends.length === 0 }
+}
