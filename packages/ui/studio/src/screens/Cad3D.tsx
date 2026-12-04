@@ -39,10 +39,12 @@ export function Cad3D() {
   const { projectId, setProjectId, go, profile, showError } = useApp();
   const [project, setProject] = useState<Project | null>(null);
   const [list, setList] = useState<Project[] | null>(null);
+  const [flat, setFlat] = useState<Project | null>(null);         // the 2D design that is open, if any
 
   useEffect(() => {
     setProject(null);
-    if (projectId) api.project(projectId).then((p) => setProject(p.object_type === "cad3d" ? p : null)).catch(() => setProject(null));
+    setFlat(null);
+    if (projectId) api.project(projectId).then((p) => { setProject(p.object_type === "cad3d" ? p : null); setFlat(p.object_type === "cad3d" ? null : p); }).catch(() => setProject(null));
     api.projects().then((ps) => setList(ps.filter((p) => p.object_type === "cad3d"))).catch(() => setList([]));
   }, [projectId]);
 
@@ -51,7 +53,10 @@ export function Cad3D() {
   };
   if (!project) return (
     <div className="make">
-      <h1>3D CAD <span className="adv-tag">ADVANCED</span></h1>
+      <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <h1 style={{ margin: 0 }}>Design <span className="adv-tag">ADVANCED · 3D CAD</span></h1>
+        {flat && <button className="btn" onClick={() => go("design")}>Continue your 2D design: {flat.name}</button>}
+      </div>
       <section className="card">
         <h2>Full 3D modelling</h2>
         <p className="dim">Sketches with constraints, pads, pockets, fillets, shells, holes, patterns, lofts and sweeps, assemblies with joints, 2D drawings, STEP and STL — on the same geometry kernel FreeCAD uses (OpenCASCADE). Then make 3D toolpaths or print it.</p>
@@ -91,6 +96,7 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
   const [insertId, setInsertId] = useState("");
   const [showBom, setShowBom] = useState(false);
   const [pinProps, setPinProps] = useState(false);
+  const [pinTree, setPinTree] = useState(false);
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
   const [kstate, setKstate] = useState(kernel3d.start());
   const [busy, setBusy] = useState(false);
@@ -343,10 +349,15 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
   return (
     <div className="cad3d">
       <div className="cad3d-top">
-        <button className="ibtn tip tip-b" data-tip="All 3D parts" aria-label="All 3D parts" onClick={onBack}><IBack /></button>
-        <input className="input cad3d-name" aria-label="Part name" value={name} onChange={(e) => { setName(e.target.value); setSaved("unsaved"); }} />
-        <span className="cad3d-saved" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved"}</span>
+        <div className="cad3d-title">
+          <button className="ibtn tip tip-b" data-tip="All 3D parts" aria-label="All 3D parts" onClick={onBack}><IBack /></button>
+          <div className="cad3d-namebox">
+            <input className="input cad3d-name" aria-label="Part name" value={name} onChange={(e) => { setName(e.target.value); setSaved("unsaved"); }} />
+            <span className="cad3d-saved" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved changes"}</span>
+          </div>
+        </div>
         <div className="cad3d-tools" role="toolbar" aria-label="3D tools">
+          <div className="cad3d-row">
           <span className="cad3d-group">
             <select className="input cad3d-mini" aria-label="Sketch plane" title="Plane for a new sketch" value={plane} onChange={(e) => setPlane(e.target.value as SketchPlane)}>
               {STD_PLANES.map((p) => <option key={p} value={p}>{PLANE_LABEL[p]}</option>)}</select>
@@ -373,6 +384,8 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
             <input ref={fileIn} type="file" accept=".step,.stp,.stl" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
             <TB tip="Import STEP / STL" icon={<IImport />} disabled={kstate !== "ready"} onClick={() => fileIn.current?.click()} />
           </span>
+          </div>
+          <div className="cad3d-row">
           <span className="cad3d-group">
             {(["union", "cut", "intersect"] as const).map((op) => <TB key={op} icon={op === "union" ? <IUnion /> : op === "cut" ? <ICut /> : <IIntersect />}
               tip={op === "cut" ? "Cut — the others out of the first selected" : op === "union" ? "Join — the selected into the first" : "Keep overlap — only where they overlap"}
@@ -401,6 +414,7 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
             {printer && <TB end hot tip="Print it — slice for your 3D printer" icon={<IPrint />} disabled={busy || !bodies.length} onClick={() => void toPrinter()} />}
             {mill && <TB end hot tip="Make toolpaths — 3D roughing + finishing from the top" icon={<IToolpath />} disabled={busy || !bodies.length} onClick={() => void toCam()} />}
           </span>
+          </div>
         </div>
       </div>
       {pickFor && <div className="cad3d-pickbar" role="status">
@@ -413,8 +427,15 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
       {(kernelMsg || msg) && <p className={kernelMsg?.startsWith("The 3D kernel didn't") || msg ? "error" : "dim"} role="alert" style={{ margin: "6px 0" }}>{kernelMsg ?? msg}</p>}
 
       <div className="cad3d-body">
-        <aside className="cad3d-tree card" aria-label="Model tree">
-          <h3>Model</h3>
+        <aside className={`cad3d-tree${pinTree ? " pinned" : ""}`} aria-label="Model tree">
+          <button className="cad3d-side-tab" onClick={() => setPinTree(!pinTree)} aria-expanded={pinTree} title={pinTree ? "Let it slide away" : "Keep the model list open"}>
+            <span>MODEL</span><b className="mono">{doc.features.length}</b>
+          </button>
+          <div className="cad3d-tree-inner">
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3>Model</h3>
+            <button className={`ibtn small tip tip-b${pinTree ? " on" : ""}`} data-tip={pinTree ? "Unpin" : "Pin open"} aria-label={pinTree ? "Unpin the model list" : "Pin the model list open"} onClick={() => setPinTree(!pinTree)}>⇤</button>
+          </div>
           {!doc.features.length && <p className="dim small">Add a shape or import a STEP/STL file to start.</p>}
           <ul>
             {doc.features.map((f) => {
@@ -434,6 +455,7 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
             })}
           </ul>
           <p className="cad3d-hint">Click to select, shift-click to add. Join / Cut / Keep overlap keep the first selected body.</p>
+          </div>
         </aside>
 
         <div className="cad3d-main">

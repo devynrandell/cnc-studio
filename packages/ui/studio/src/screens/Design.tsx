@@ -85,6 +85,7 @@ export function Design() {
   );
   const dims = project.params?.dims;
   const hasModel = !!project.files?.stl;
+  const to3d = can("advanced") ? <button className="btn" style={{ width: "100%", marginTop: 8 }} onClick={() => go("cad3d")}>Open the full 3D CAD</button> : null;
 
   return (
     <div className="design">
@@ -97,6 +98,7 @@ export function Design() {
         <div className="card accent">
           <h2>{project.name}</h2>
           <p style={{ fontSize: 21 }}>{project.params?.summary ?? "Your design"}</p>
+          {to3d}
           {dims && <div className="sizes row" style={{ gap: 8 }}>
             <span className="size">Width {dims.display.width}</span><span className="size">Length {dims.display.length}</span><span className="size">Thickness {dims.display.thickness}</span>
           </div>}
