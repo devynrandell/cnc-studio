@@ -48,6 +48,19 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
   const [m, setM] = useState<MachineProfile>(machine);
   const [busy, setBusy] = useState(false);
   const kind = m.kind ?? "router";
+  const [models, setModels] = useState<CatalogModel[]>([]);
+  useEffect(() => { api.catalog(kind).then(setModels).catch(() => setModels([])); }, [kind]);
+  const model = models.find((x) => x.id === m.catalog_id) ?? null;
+  // picking a model brings in all its specs: size, speeds, power, controller dialect and how it connects
+  const pickModel = async (id: string) => {
+    if (!id) { setM({ ...m, catalog_id: undefined }); return; }
+    try {
+      const p = await api.catalogProfile(id);
+      const keepName = m.name.trim() && !models.some((x) => `${x.brand} ${x.model}` === m.name) && !/^(My |New )/i.test(m.name) && m.name !== machine.name ? m.name : p.name;
+      setM({ ...p, id: m.id, name: keepName, connection: m.connection?.method === p.connection?.method ? { ...p.connection!, ...m.connection } : p.connection });
+    } catch (e) { showError((e as Error).message); }
+  };
+  const brands = [...new Set(models.map((x) => x.brand))];
   const set = (patch: Partial<MachineProfile>) => setM({ ...m, ...patch });
   const travel = (i: number, v: number) => { const t = [...m.travel_mm]; t[i] = v; set({ travel_mm: t }); };
   const cutter = kind === "router" || kind === "mill";
@@ -64,6 +77,23 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
           <span className="small">Name</span>
           <input className="input" value={m.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} />
         </label>
+        <label style={{ display: "grid", gap: 4, gridColumn: "1 / -1" }}>
+          <span className="small">Model <span className="dim">— pick yours to load its specs</span></span>
+          <select className="input" value={m.catalog_id ?? ""} onChange={(e) => void pickModel(e.target.value)} aria-label="Machine model">
+            <option value="">{models.length ? "My model isn't listed — I'll enter the specs" : "Loading models…"}</option>
+            {brands.map((b) => <optgroup key={b} label={b}>{models.filter((x) => x.brand === b).map((x) => (
+              <option key={x.id} value={x.id}>{x.brand} {x.model} — {x.travel_mm[0]} × {x.travel_mm[1]} mm{x.current ? "" : " (no longer sold)"}</option>))}</optgroup>)}
+          </select>
+        </label>
+        {model && <div className="model-card" style={{ gridColumn: "1 / -1" }}>
+          <div><b>{model.brand} {model.model}</b> <span className="mono small dim">{model.travel_mm.join(" × ")} mm</span></div>
+          <ul>{model.specs.map((x) => <li key={x}>{x}</li>)}</ul>
+          <div className="small"><span className="dim">Controller:</span> {model.controller} · <span className="dim">G-code:</span> {model.post.toUpperCase()} · <span className="dim">Connects:</span> {CONN[model.connection].label}</div>
+          <div className="small dim">{model.how}</div>
+          {model.check?.length ? <div className="small warn-text">⚠ The maker doesn't publish this clearly — measure and check: {model.check.join(", ")}.</div> : null}
+          <a className="small dim" href={model.source} target="_blank" rel="noreferrer">Specs source</a>
+          <div className="small ok-text">Specs loaded below — press Save to use them.</div>
+        </div>}
         <label style={{ display: "grid", gap: 4, gridColumn: "1 / -1" }}>
           <span className="small">{kind === "printer" ? "Build plate size" : "Bed size (work area)"} <span className="dim">— {kinds.find((k) => k.kind === kind)?.label}</span></span>
           <select className="input" value={preset ? `${preset.x}x${preset.y}` : "custom"} onChange={(e) => { const b = BEDS[kind].find((x) => `${x.x}x${x.y}` === e.target.value); if (b) set({ travel_mm: [b.x, b.y, m.travel_mm[2]!] }); }}>
@@ -197,53 +227,12 @@ function ConnectionForm({ machine, onSaved }: { machine: MachineProfile; onSaved
   );
 }
 
-/** Pick a model from the catalog: current, popular machines of one type with their specs and how they connect. */
-function CatalogPicker({ kind, busy, onPick, onCustom, onCancel }: { kind: MachineKind; busy: boolean; onPick: (m: CatalogModel) => void; onCustom: () => void; onCancel: () => void }) {
-  const [list, setList] = useState<CatalogModel[] | null>(null);
-  const [q, setQ] = useState("");
-  useEffect(() => { api.catalog(kind).then(setList).catch(() => setList([])); }, [kind]);
-  const shown = (list ?? []).filter((m) => `${m.brand} ${m.model} ${m.controller}`.toLowerCase().includes(q.trim().toLowerCase()));
-  const brands = [...new Set(shown.map((m) => m.brand))];
-  return (
-    <>
-      <h2 style={{ marginTop: 0 }}>Which model is it?</h2>
-      <p className="dim small" style={{ marginTop: 0 }}>Pick yours and its size, power and connection are filled in for you. Specs are from each maker (checked December 2026) — measure anything marked ⚠.</p>
-      <input className="input" placeholder="Search brand or model" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search models" style={{ marginBottom: 10 }} />
-      {!list ? <p className="dim">Loading…</p> : brands.map((b) => (
-        <div key={b} style={{ marginBottom: 12 }}>
-          <h3 style={{ margin: "6px 0" }}>{b}</h3>
-          <div className="catalog-grid">
-            {shown.filter((m) => m.brand === b).map((m) => (
-              <div key={m.id} className="catalog-card">
-                <b>{m.model}</b>{!m.current && <span className="dim small"> · no longer sold</span>}
-                <span className="mono small">{m.travel_mm[0]} × {m.travel_mm[1]} × {m.travel_mm[2]} mm</span>
-                <ul>{m.specs.map((x) => <li key={x}>{x}</li>)}</ul>
-                <span className="small"><span className="dim">Controller:</span> {m.controller}</span>
-                <span className="small"><span className="dim">Connects:</span> {CONN[m.connection].label}</span>
-                {m.check?.length ? <span className="small warn-text">⚠ Check: {m.check.join(", ")}</span> : null}
-                <div className="row" style={{ gap: 8, marginTop: 6 }}>
-                  <button className="btn primary" disabled={busy} onClick={() => onPick(m)}>Add this machine</button>
-                  <a className="small dim" href={m.source} target="_blank" rel="noreferrer">Specs source</a>
-                </div>
-              </div>))}
-          </div>
-        </div>))}
-      {list && !shown.length && <p className="dim">Nothing matches “{q}”.</p>}
-      <div className="row" style={{ gap: 8, marginTop: 8 }}>
-        <button className="btn" disabled={busy} onClick={onCustom}>My model isn't listed — set it up myself</button>
-        <button className="btn" onClick={onCancel}>Cancel</button>
-      </div>
-    </>
-  );
-}
-
 export function Machines() {
   const { showError, refreshProfile, refreshHealth, machine: live } = useApp();
   const [data, setData] = useState<{ machines: MachineProfile[]; active_id: string; kinds: Kinds } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [conn, setConn] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [pickKind, setPickKind] = useState<MachineKind | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.machines().then(setData).catch((e) => showError((e as Error).message)), [showError]);
   useEffect(() => { void load(); }, [load]);
@@ -281,15 +270,12 @@ export function Machines() {
         );
       })}
       <section className="card">
-        {pickKind ? <CatalogPicker kind={pickKind} busy={busy} onCancel={() => { setPickKind(null); setAdding(false); }}
-            onPick={(cm) => void act(async () => { await api.addCatalogMachine(cm.id); setPickKind(null); setAdding(false); })}
-            onCustom={() => void act(async () => { const m = await api.addMachine(pickKind); setPickKind(null); setAdding(false); setEditing(m.id!); })} />
-        : !adding ? <button className="btn" onClick={() => setAdding(true)}>+ Add a machine</button> : (
+        {!adding ? <button className="btn" onClick={() => setAdding(true)}>+ Add a machine</button> : (
           <>
             <h2 style={{ marginTop: 0 }}>What kind of machine?</h2>
             <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
               {data.kinds.map((k) => (
-                <button key={k.kind} className="quick" disabled={busy} onClick={() => setPickKind(k.kind)}>
+                <button key={k.kind} className="quick" disabled={busy} onClick={() => void act(async () => { const m = await api.addMachine(k.kind); setAdding(false); setEditing(m.id!); })}>
                   <b>{KIND_ICON[k.kind]} {k.label}</b><span>{k.blurb}</span>
                 </button>
               ))}

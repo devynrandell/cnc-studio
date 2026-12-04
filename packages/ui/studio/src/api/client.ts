@@ -101,6 +101,7 @@ export const api = {
   addMachine: (kind: MachineKind, name?: string) => call<MachineProfile>(() => studio().addMachine(kind, name)),
   selectMachine: (id: string) => call<MachineProfile>(() => studio().selectMachine(id)),
   catalog: (kind?: MachineKind) => call<CatalogModel[]>(() => studio().catalog(kind) as any),
+  catalogProfile: (id: string) => call<MachineProfile>(() => studio().catalogProfile(id) as any),
   addCatalogMachine: (id: string, name?: string) => call<MachineProfile>(() => studio().addCatalogMachine(id, name) as any),
   setConnection: (c: Connection, id?: string) => call<MachineProfile>(() => studio().setConnection(c, id) as any),
   sendJob: (jobId: string, start = true) => call<{ sent: { file: string; started: boolean; where: string; note?: string }[]; machine: string }>(() => studio().sendJob(jobId, start) as any),

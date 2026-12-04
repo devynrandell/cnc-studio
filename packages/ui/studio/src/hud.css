@@ -272,32 +272,32 @@ button:not(.core-btn) { border-radius: 0; }
 @media (orientation: portrait), (max-width: 900px) { .nav button { font-size: 10px; letter-spacing: 0; } .nav button svg { width: 22px; height: 22px; } }
 
 /* ---------- 3D CAD (Advanced) ---------- */
-.cad3d { display: flex; flex-direction: column; gap: 8px; min-height: calc(100vh - 150px); }
-.cad3d-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.cad3d-name { max-width: 260px; font-weight: 700; }
-.cad3d-tools { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
-.cad3d-group { display: inline-flex; gap: 4px; padding-right: 10px; border-right: 1px solid var(--line, #22313f); }
+.cad3d { display: flex; flex-direction: column; gap: 6px; min-height: calc(100vh - 120px); }
+.cad3d-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cad3d-name { max-width: 200px; min-height: 38px !important; padding: 4px 10px !important; font-weight: 700; font-size: 14px; }
+.cad3d-tools { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.cad3d-group { display: inline-flex; align-items: center; gap: 2px; padding-right: 6px; border-right: 1px solid var(--line, #22313f); }
 .cad3d-group:last-child { border-right: 0; }
 .cad3d-group .btn { padding: 6px 10px; min-height: 36px; font-size: 14px; }
-.cad3d-body { display: grid; grid-template-columns: 240px 1fr 260px; gap: 10px; flex: 1; min-height: 0; }
-.cad3d-tree, .cad3d-props { padding: 10px; overflow: auto; max-height: calc(100vh - 220px); }
-.cad3d-tree h3, .cad3d-props h3 { margin: 0 0 8px; }
+.cad3d-body { position: relative; display: grid; grid-template-columns: 200px 1fr; gap: 8px; flex: 1; min-height: 0; padding-right: 36px; }
+.cad3d-tree { padding: 8px; overflow: auto; max-height: calc(100vh - 170px); }
+.cad3d-tree h3, .cad3d-props h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: .12em; }
 .cad3d-tree ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .cad3d-tree li { display: flex; align-items: center; gap: 4px; }
 .cad3d-tree li.on .cad3d-node { background: rgba(90, 176, 255, .18); color: #cfe9ff; }
 .cad3d-tree li.used .cad3d-node { opacity: .55; }
 .cad3d-tree li.bad .cad3d-node { color: var(--warn, #f0a04b); }
-.cad3d-node { flex: 1; text-align: left; background: none; border: 0; color: inherit; padding: 6px 6px; font: inherit; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cad3d-node { flex: 1; text-align: left; background: none; border: 0; color: inherit; padding: 4px 5px; font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cad3d-node:hover { background: rgba(255, 255, 255, .05); }
 .cad3d-main { display: flex; flex-direction: column; min-width: 0; }
-.cad3d-view { position: relative; flex: 1; min-height: 420px; border: 1px solid var(--line, #22313f); }
+.cad3d-view { position: relative; flex: 1; min-height: calc(100vh - 190px); border: 1px solid var(--line, #22313f); }
 .cad3d-canvas { position: absolute; inset: 0; }
 .cad3d-canvas canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
 .cad3d-views { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
 .cad3d-v3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .cad3d-v3 .field span { font-size: 12px; }
 .cad3d-propform { display: grid; gap: 6px; }
-@media (max-width: 1100px) { .cad3d-body { grid-template-columns: 1fr; } .cad3d-tree, .cad3d-props { max-height: none; } .cad3d-view { min-height: 360px; } }
+@media (max-width: 900px) { .cad3d-body { grid-template-columns: 1fr; } .cad3d-tree { max-height: 180px; } .cad3d-view { min-height: 60vh; } }
 
 /* ---------- sketcher ---------- */
 .sketcher { display: flex; flex-direction: column; flex: 1; min-height: 520px; border: 1px solid var(--line, #22313f); }
@@ -347,3 +347,59 @@ button:not(.core-btn) { border-radius: 0; }
 .catalog-card { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line-soft); padding: 12px; }
 .catalog-card ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
 .warn-text { color: #ffb547; }
+
+/* ---- hover bubbles (data-tip) */
+.tip { position: relative; }
+.tip::after { content: attr(data-tip); position: absolute; z-index: 60; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s ease .3s;
+  background: #08131c; border: 1px solid var(--accent); color: var(--text); font: 500 12px/1.3 var(--font-body, system-ui); letter-spacing: 0; text-transform: none; padding: 5px 9px; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+.tip:hover::after, .tip:focus-visible::after { opacity: 1; }
+.tip-l::after { right: calc(100% + 10px); top: 50%; transform: translateY(-50%); }
+.tip-b::after { top: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
+.tip-be::after { top: calc(100% + 6px); right: 0; }
+@media (hover: none) { .tip::after { display: none; } }
+
+/* ---- home: quick-start rail down the right side */
+.hud-home { flex-wrap: nowrap; }
+.hud-rail { position: sticky; top: 0; align-self: flex-start; flex: 0 0 60px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 10px 0; border-left: 1px solid var(--line-soft); min-height: calc(100vh - 140px); }
+.rail-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; color: var(--text-dim); margin: 2px 0; }
+.rail-sep { width: 32px; height: 1px; background: var(--line-soft); margin: 6px 0; }
+.rail-btn { all: unset; box-sizing: border-box; cursor: pointer; width: 46px; height: 46px; display: grid; place-items: center; border: 1px solid var(--line-soft); background: var(--bg-2); color: var(--text); }
+.rail-btn:hover, .rail-btn:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+.rail-btn.featured { border-color: var(--hot); color: var(--hot); }
+.rail-recent { font-family: var(--font-mono); font-size: 13px; letter-spacing: .04em; }
+
+/* ---- 3D CAD: compact icon toolbar, slide-out properties */
+.ibtn { all: unset; box-sizing: border-box; cursor: pointer; width: 36px; height: 36px; display: inline-grid; place-items: center; color: var(--text); border: 1px solid transparent; }
+.ibtn:hover:not(:disabled), .ibtn:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+.ibtn:disabled { opacity: .35; cursor: default; }
+.ibtn.hot { color: var(--accent); }
+.ibtn.on { background: rgba(63, 224, 255, .14); border-color: var(--accent); }
+.ibtn.small { width: 28px; height: 28px; font-size: 14px; }
+.cad3d-mini { width: auto !important; min-height: 32px !important; padding: 2px 6px !important; font-size: 12px !important; }
+.cad3d-saved { font-size: 11px; color: var(--text-dim); font-family: var(--font-mono); min-width: 54px; }
+.cad3d-explode { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; color: var(--text); }
+.cad3d-explode input { width: 64px; }
+.cad3d-hint { font-size: 11px; color: var(--text-dim); margin: 8px 0 0; }
+.cad3d-tree li .chip { min-height: 24px; padding: 0 6px; font-size: 11px; }
+.cad3d-info { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; color: var(--text-dim); }
+.cad3d-views { right: 8px; }
+.cad3d-props { position: absolute; top: 0; right: 0; bottom: 0; width: 32px; z-index: 30; display: flex; background: var(--bg-2, #0b151e);
+  border: 1px solid var(--line-soft); transition: width .18s ease; overflow: hidden; }
+.cad3d-props:hover, .cad3d-props:focus-within, .cad3d-props.pinned { width: 300px; box-shadow: -8px 0 24px rgba(0, 0, 0, .45); }
+.cad3d-props-tab { all: unset; cursor: pointer; flex: 0 0 30px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; padding-top: 12px;
+  border-right: 1px solid var(--line-soft); color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; letter-spacing: .2em; }
+.cad3d-props-tab span { writing-mode: vertical-rl; }
+.cad3d-props-tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.cad3d-props-tab:focus-visible { color: var(--accent); }
+.cad3d-props-inner { flex: 0 0 268px; padding: 8px 10px; overflow: auto; opacity: 0; transition: opacity .12s ease; font-size: 13px; }
+.cad3d-props:hover .cad3d-props-inner, .cad3d-props:focus-within .cad3d-props-inner, .cad3d-props.pinned .cad3d-props-inner { opacity: 1; }
+.cad3d-props-inner .field span { font-size: 12px; }
+.cad3d-props-inner .input { min-height: 34px; padding: 4px 8px; font-size: 13px; }
+.cad3d-props-inner h3 .dim { letter-spacing: 0; font-weight: 400; }
+.model-card { display: grid; gap: 4px; border: 1px solid var(--accent); padding: 10px 12px; background: rgba(63, 224, 255, .05); }
+.model-card ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
+.ok-text { color: var(--ok, #3ddc97); }
+.cad3d-views .btn, .cad3d-views button { min-height: 28px !important; padding: 2px 8px !important; font-size: 11px !important; letter-spacing: .06em; }
+.cad3d-props-inner .small, .cad3d-props-inner p, .cad3d-props-inner label { font-size: 12px; }
+.cad3d-props-inner .btn { min-height: 32px; padding: 4px 10px; font-size: 12px; }

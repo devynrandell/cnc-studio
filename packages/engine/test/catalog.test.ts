@@ -96,3 +96,14 @@ test('Studio: add from the catalog, set the connection, send a print to a Klippe
   await s.addCatalogMachine('bambu-a1')
   await expect(s.sendJob(job.job_id)).rejects.toThrow(/Download/)
 }, 120000)
+
+test('Studio: a catalog model loaded into an existing machine keeps its id and sign-in', async () => {
+  const { Studio, MemoryStore } = await import('../src/studio/studio')
+  const s = new Studio(new MemoryStore())
+  const m = await s.addMachine('router') as any
+  const prof = await s.catalogProfile('shapeoko5pro-4x4') as any
+  expect(prof.travel_mm).toEqual([1237, 1237, 155]); expect(prof.spindle_rpm).toEqual([10000, 30000])
+  const saved = await s.putMachineProfile({ ...prof, id: m.id }, m.id) as any
+  expect(saved.id).toBe(m.id); expect(saved.catalog_id).toBe('shapeoko5pro-4x4'); expect(saved.connection.method).toBe('usb-grbl'); expect(saved.post).toBe('grbl')
+  await expect(s.catalogProfile('nope')).rejects.toThrow(/not in the catalog/)
+})

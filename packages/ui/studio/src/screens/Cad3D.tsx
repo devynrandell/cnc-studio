@@ -9,6 +9,14 @@ import { sketchSolver } from "../cad3d/solver";
 import { kernel3d, type Refs } from "../cad3d/kernel";
 import { queuePrintFile } from "./PrintMake";
 import { useApp } from "../state";
+import { IBack, IBox, IChamfer, ICone, ICut, ICylinder, IDelete, IDraft, IDrawing, IDuplicate, IExplode, IExportStep, IExportStl, IFillet, IFit, IHole, IImport, IInsert, IIntersect,
+  IJoint, ILinear, ILoft, IMirror, IPad, IPartsList, IPocket, IPolar, IPrint, IRedo, IRevolve, IShell, ISketch, ISketchFace, ISphere, ISweep, IToolpath, ITube, IUndo, IUnion } from "../components/ToolIcons";
+
+const PRIM_ICON: Record<Primitive["kind"], (p: { size?: number }) => React.ReactElement> = { box: IBox, cylinder: ICylinder, sphere: ISphere, cone: ICone, tube: ITube };
+/** An icon tool button with a hover bubble (the bubble text is also its accessible name). */
+function TB({ tip, icon, onClick, disabled, on, hot, end }: { tip: string; icon: React.ReactNode; onClick: () => void; disabled?: boolean; on?: boolean; hot?: boolean; end?: boolean }) {
+  return <button className={`ibtn tip ${end ? "tip-be" : "tip-b"}${on ? " on" : ""}${hot ? " hot" : ""}`} data-tip={tip} aria-label={tip.split(" — ")[0]} disabled={disabled} onClick={onClick}>{icon}</button>;
+}
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const FACE_SKETCH = "__face_sketch";
@@ -82,6 +90,7 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
   const [parts, setParts] = useState<Project[]>([]);
   const [insertId, setInsertId] = useState("");
   const [showBom, setShowBom] = useState(false);
+  const [pinProps, setPinProps] = useState(false);
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
   const [kstate, setKstate] = useState(kernel3d.start());
   const [busy, setBusy] = useState(false);
@@ -334,59 +343,63 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
   return (
     <div className="cad3d">
       <div className="cad3d-top">
-        <button className="btn" onClick={onBack} title="Your 3D parts and assemblies">◂ All 3D parts</button>
+        <button className="ibtn tip tip-b" data-tip="All 3D parts" aria-label="All 3D parts" onClick={onBack}><IBack /></button>
         <input className="input cad3d-name" aria-label="Part name" value={name} onChange={(e) => { setName(e.target.value); setSaved("unsaved"); }} />
-        <span className="dim small" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved changes"}</span>
+        <span className="cad3d-saved" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved"}</span>
         <div className="cad3d-tools" role="toolbar" aria-label="3D tools">
           <span className="cad3d-group">
-            <select className="input" aria-label="Sketch plane" value={plane} onChange={(e) => setPlane(e.target.value as SketchPlane)} style={{ width: "auto", minHeight: 36 }}>
+            <select className="input cad3d-mini" aria-label="Sketch plane" title="Plane for a new sketch" value={plane} onChange={(e) => setPlane(e.target.value as SketchPlane)}>
               {STD_PLANES.map((p) => <option key={p} value={p}>{PLANE_LABEL[p]}</option>)}</select>
-            <button className="btn primary" disabled={kstate !== "ready"} onClick={newSketch}>New sketch</button>
-            <button className="btn" disabled={focus?.type !== "sketch"} onClick={() => fromSketch("pad")} title="Extrude the selected sketch into a solid">Pad</button>
-            <button className="btn" disabled={focus?.type !== "sketch" || !live.length} onClick={() => fromSketch("pocket")} title="Cut the selected sketch into a body">Pocket</button>
-            <button className="btn" disabled={focus?.type !== "sketch"} onClick={() => fromSketch("revolve")} title="Spin the selected sketch around an axis">Revolve</button>
-            <button className="btn" disabled={sel.filter((id) => byId.get(id)?.type === "sketch").length < 2} onClick={() => loftOrSweep("loft")} title="Blend through two or more sketches (select them in order)">Loft</button>
-            <button className="btn" disabled={sel.filter((id) => byId.get(id)?.type === "sketch").length !== 2} onClick={() => loftOrSweep("sweep")} title="Move a profile sketch along a path sketch (select profile, then path)">Sweep</button>
-            <button className="btn" disabled={!bodies.length} onClick={() => { setPickFor({ id: FACE_SKETCH, kind: "face" }); setMsg(null); }} title="Click a flat face to start a sketch on it">Sketch on face</button>
+            <TB hot tip="New sketch — on the chosen plane" icon={<ISketch />} disabled={kstate !== "ready"} onClick={newSketch} />
+            <TB tip="Sketch on face — click a flat face" icon={<ISketchFace />} disabled={!bodies.length} onClick={() => { setPickFor({ id: FACE_SKETCH, kind: "face" }); setMsg(null); }} />
+            <TB tip="Pad — extrude the selected sketch" icon={<IPad />} disabled={focus?.type !== "sketch"} onClick={() => fromSketch("pad")} />
+            <TB tip="Pocket — cut the selected sketch into a body" icon={<IPocket />} disabled={focus?.type !== "sketch" || !live.length} onClick={() => fromSketch("pocket")} />
+            <TB tip="Revolve — spin the sketch around an axis" icon={<IRevolve />} disabled={focus?.type !== "sketch"} onClick={() => fromSketch("revolve")} />
+            <TB tip="Loft — blend through 2+ sketches (select in order)" icon={<ILoft />} disabled={sel.filter((id) => byId.get(id)?.type === "sketch").length < 2} onClick={() => loftOrSweep("loft")} />
+            <TB tip="Sweep — move a profile along a path (profile, then path)" icon={<ISweep />} disabled={sel.filter((id) => byId.get(id)?.type === "sketch").length !== 2} onClick={() => loftOrSweep("sweep")} />
           </span>
           <span className="cad3d-group">
-            <button className="btn" disabled={!live.length} onClick={() => modify("fillet")} title="Round edges">Fillet</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("chamfer")} title="Bevel edges">Chamfer</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("shell")} title="Hollow out, leaving picked faces open">Shell</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("draft")} title="Taper faces (for moulds and easy release)">Draft</button>
-            <button className="btn" disabled={focus?.type !== "sketch" || !live.length} onClick={addHole} title="Drill holes at the circles of the selected sketch">Hole</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("linear_pattern")}>Linear pattern</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("polar_pattern")}>Polar pattern</button>
-            <button className="btn" disabled={!live.length} onClick={() => modify("mirror")}>Mirror</button>
+            <TB tip="Fillet — round edges" icon={<IFillet />} disabled={!live.length} onClick={() => modify("fillet")} />
+            <TB tip="Chamfer — bevel edges" icon={<IChamfer />} disabled={!live.length} onClick={() => modify("chamfer")} />
+            <TB tip="Shell — hollow out, picked faces open" icon={<IShell />} disabled={!live.length} onClick={() => modify("shell")} />
+            <TB tip="Draft — taper faces" icon={<IDraft />} disabled={!live.length} onClick={() => modify("draft")} />
+            <TB tip="Hole — drill at the sketch's circles" icon={<IHole />} disabled={focus?.type !== "sketch" || !live.length} onClick={addHole} />
+            <TB tip="Linear pattern" icon={<ILinear />} disabled={!live.length} onClick={() => modify("linear_pattern")} />
+            <TB tip="Polar pattern" icon={<IPolar />} disabled={!live.length} onClick={() => modify("polar_pattern")} />
+            <TB tip="Mirror" icon={<IMirror />} disabled={!live.length} onClick={() => modify("mirror")} />
           </span>
-          <span className="cad3d-group">{(Object.keys(PRIM_LABEL) as Primitive["kind"][]).map((k) => <button key={k} className="btn" disabled={kstate !== "ready"} onClick={() => addPrim(k)}>{PRIM_LABEL[k]}</button>)}</span>
           <span className="cad3d-group">
+            {(Object.keys(PRIM_LABEL) as Primitive["kind"][]).map((k) => { const Ic = PRIM_ICON[k]; return <TB key={k} tip={`Add a ${PRIM_LABEL[k].toLowerCase()}`} icon={<Ic />} disabled={kstate !== "ready"} onClick={() => addPrim(k)} />; })}
             <input ref={fileIn} type="file" accept=".step,.stp,.stl" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
-            <button className="btn" disabled={kstate !== "ready"} onClick={() => fileIn.current?.click()}>Import STEP / STL</button>
-          </span>
-          <span className="cad3d-group">{(["union", "cut", "intersect"] as const).map((op) => <button key={op} className="btn" disabled={sel.filter((id) => live.includes(id)).length < 2} onClick={() => combine(op)} title={op === "cut" ? "Cut the other selected bodies out of the first" : op === "union" ? "Join the selected bodies into the first" : "Keep only where the selected bodies overlap"}>{OP_LABEL[op]}</button>)}</span>
-          <span className="cad3d-group">
-            <button className="btn" disabled={!focus || !["primitive", "import", "sketch"].includes(focus.type)} onClick={duplicate}>Duplicate</button>
-            <button className="btn" disabled={!sel.length} onClick={remove}>Delete</button>
-            <button className="btn" disabled={!past.length} onClick={undo} aria-label="Undo">↶</button>
-            <button className="btn" disabled={!future.length} onClick={redo} aria-label="Redo">↷</button>
+            <TB tip="Import STEP / STL" icon={<IImport />} disabled={kstate !== "ready"} onClick={() => fileIn.current?.click()} />
           </span>
           <span className="cad3d-group">
-            <select className="input" aria-label="Part to insert" value={insertId} onChange={(e) => setInsertId(e.target.value)} style={{ width: "auto", maxWidth: 180, minHeight: 36 }}>
-              <option value="">{parts.length ? "Your 3D parts…" : "No other 3D parts yet"}</option>
+            {(["union", "cut", "intersect"] as const).map((op) => <TB key={op} icon={op === "union" ? <IUnion /> : op === "cut" ? <ICut /> : <IIntersect />}
+              tip={op === "cut" ? "Cut — the others out of the first selected" : op === "union" ? "Join — the selected into the first" : "Keep overlap — only where they overlap"}
+              disabled={sel.filter((id) => live.includes(id)).length < 2} onClick={() => combine(op)} />)}
+          </span>
+          <span className="cad3d-group">
+            <TB tip="Duplicate" icon={<IDuplicate />} disabled={!focus || !["primitive", "import", "sketch"].includes(focus.type)} onClick={duplicate} />
+            <TB tip="Delete" icon={<IDelete />} disabled={!sel.length} onClick={remove} />
+            <TB tip="Undo" icon={<IUndo />} disabled={!past.length} onClick={undo} />
+            <TB tip="Redo" icon={<IRedo />} disabled={!future.length} onClick={redo} />
+          </span>
+          <span className="cad3d-group">
+            <select className="input cad3d-mini" aria-label="Part to insert" title="One of your other 3D parts" value={insertId} onChange={(e) => setInsertId(e.target.value)} style={{ maxWidth: 130 }}>
+              <option value="">{parts.length ? "Part…" : "No parts"}</option>
               {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-            <button className="btn" disabled={!insertId || kstate !== "ready"} onClick={insertPart} title="Place another of your 3D parts in this one (it updates when that part changes)">Insert part</button>
-            <button className="btn" disabled={live.length < 2} onClick={addJoint} title="Put one part against another (select the one that stays, then shift-click the one that moves)">Joint</button>
-            <label className="small" style={{ display: "flex", alignItems: "center", gap: 6 }} title="Exploded view">Explode
-              <input type="range" min={0} max={1} step={0.05} value={doc.explode ?? 0} disabled={live.length < 2} onChange={(e) => { setDocRaw({ ...doc, explode: Number(e.target.value) }); setSaved("unsaved"); }} /></label>
-            <button className={`btn${showBom ? " primary" : ""}`} disabled={!bodies.length} onClick={() => setShowBom(!showBom)}>Parts list</button>
+            <TB tip="Insert part — it updates when that part changes" icon={<IInsert />} disabled={!insertId || kstate !== "ready"} onClick={insertPart} />
+            <TB tip="Joint — select the part that stays, then shift-click the one that moves" icon={<IJoint />} disabled={live.length < 2} onClick={addJoint} />
+            <label className="cad3d-explode tip tip-b" data-tip="Exploded view"><IExplode size={18} />
+              <input type="range" min={0} max={1} step={0.05} value={doc.explode ?? 0} disabled={live.length < 2} aria-label="Explode" onChange={(e) => { setDocRaw({ ...doc, explode: Number(e.target.value) }); setSaved("unsaved"); }} /></label>
+            <TB tip="Parts list" icon={<IPartsList />} on={showBom} disabled={!bodies.length} onClick={() => setShowBom(!showBom)} />
           </span>
           <span className="cad3d-group">
-            <button className="btn primary" disabled={!bodies.length || !!errors.length} onClick={() => { setEditing(null); setPickFor(null); setDrawing(true); }} title="Make a technical drawing (PDF, SVG, DXF)">Drawing</button>
-            <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("step")}>Export STEP</button>
-            <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("stl")}>Export STL</button>
-            {printer && <button className="btn primary" disabled={busy || !bodies.length} onClick={() => void toPrinter()}>Print it</button>}
-            {mill && <button className="btn primary" disabled={busy || !bodies.length} title="3D roughing and finishing toolpaths, cut from the top (3-axis)" onClick={() => void toCam()}>Make toolpaths</button>}
+            <TB end hot tip="Drawing — PDF, SVG, DXF" icon={<IDrawing />} disabled={!bodies.length || !!errors.length} onClick={() => { setEditing(null); setPickFor(null); setDrawing(true); }} />
+            <TB end tip="Export STEP" icon={<IExportStep />} disabled={busy || !bodies.length} onClick={() => void doExport("step")} />
+            <TB end tip="Export STL" icon={<IExportStl />} disabled={busy || !bodies.length} onClick={() => void doExport("stl")} />
+            {printer && <TB end hot tip="Print it — slice for your 3D printer" icon={<IPrint />} disabled={busy || !bodies.length} onClick={() => void toPrinter()} />}
+            {mill && <TB end hot tip="Make toolpaths — 3D roughing + finishing from the top" icon={<IToolpath />} disabled={busy || !bodies.length} onClick={() => void toCam()} />}
           </span>
         </div>
       </div>
@@ -420,7 +433,7 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
               );
             })}
           </ul>
-          <p className="dim small">Click to select, shift-click to add. Join / Cut / Keep overlap use the first selected body as the one that stays.</p>
+          <p className="cad3d-hint">Click to select, shift-click to add. Join / Cut / Keep overlap keep the first selected body.</p>
         </aside>
 
         <div className="cad3d-main">
@@ -434,8 +447,8 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
           ) : <>
           <Cad3DView bodies={bodies} sketches={wires} selected={sel} fitKey={fitKey} onSnapshot={pickFor ? undefined : onSnapshot} pick={pickMode}
             onSelect={(id, add) => setSel(id ? (add ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : [id]) : [])} />
-          <div className="row small dim" style={{ gap: 14, marginTop: 6, flexWrap: "wrap" }}>
-            <button className="chip" onClick={() => setFitKey((k) => k + 1)}>Fit all</button>
+          <div className="cad3d-info">
+            <button className="ibtn small tip tip-b" data-tip="Fit all" aria-label="Fit all" onClick={() => setFitKey((k) => k + 1)}><IFit size={16} /></button>
             {selBodies.map((b) => <span key={b.id}><b>{b.name}</b>: {fmt(b.bbox[3] - b.bbox[0])} × {fmt(b.bbox[4] - b.bbox[1])} × {fmt(b.bbox[5] - b.bbox[2])} mm{b.volume_mm3 ? ` · ${fmt(b.volume_mm3 / 1000)} cm³` : ""}</span>)}
           </div>
           {showBom && <div className="card" style={{ marginTop: 8 }} aria-label="Parts list">
@@ -449,12 +462,20 @@ function Workspace({ project, printer, mill, goMake, openCam, onBack }: { projec
           </>}
         </div>
 
-        <aside className="cad3d-props card" aria-label="Properties">
-          <h3>Properties</h3>
-          {!focus ? <p className="dim small">Select something to change it.</p> : <Props f={focus} onChange={replace} error={errOf(focus.id)} names={byId} live={live} onEditSketch={openSketch}
-            picking={pickFor?.id === focus.id} onPick={(on) => setPickFor(!on ? null : focus.type === "joint" ? { id: focus.id, kind: "any", step: "parent" }
-              : (focus.type === "fillet" || focus.type === "chamfer" || focus.type === "shell" || focus.type === "draft") ? { id: focus.id, kind: focus.type === "fillet" || focus.type === "chamfer" ? "edge" : "face" } : null)}
-            drivenBy={doc.features.find((x) => x.type === "joint" && x.child === focus.id)?.name} />}
+        <aside className={`cad3d-props${pinProps ? " pinned" : ""}`} aria-label="Properties">
+          <button className="cad3d-props-tab" onClick={() => setPinProps(!pinProps)} aria-expanded={pinProps} title={pinProps ? "Let it slide away" : "Keep properties open"}>
+            <span>PROPERTIES</span>{focus && <i className="dot" aria-hidden="true" />}
+          </button>
+          <div className="cad3d-props-inner">
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+              <h3>Properties{focus ? <span className="dim"> · {focus.name}</span> : null}</h3>
+              <button className={`ibtn small tip tip-be${pinProps ? " on" : ""}`} data-tip={pinProps ? "Unpin" : "Pin open"} aria-label={pinProps ? "Unpin properties" : "Pin properties open"} onClick={() => setPinProps(!pinProps)}>⇥</button>
+            </div>
+            {!focus ? <p className="dim small">Select something to change it.</p> : <Props f={focus} onChange={replace} error={errOf(focus.id)} names={byId} live={live} onEditSketch={openSketch}
+              picking={pickFor?.id === focus.id} onPick={(on) => setPickFor(!on ? null : focus.type === "joint" ? { id: focus.id, kind: "any", step: "parent" }
+                : (focus.type === "fillet" || focus.type === "chamfer" || focus.type === "shell" || focus.type === "draft") ? { id: focus.id, kind: focus.type === "fillet" || focus.type === "chamfer" ? "edge" : "face" } : null)}
+              drivenBy={doc.features.find((x) => x.type === "joint" && x.child === focus.id)?.name} />}
+          </div>
         </aside>
       </div>
     </div>

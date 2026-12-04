@@ -693,6 +693,14 @@ export class Studio {
       return m
     })
   }
+  /** A catalog model's full machine profile (size, speeds, power, connection), to load into the machine form. */
+  catalogProfile(id: string) {
+    return this.run(async () => {
+      const cm = catalogModel(id)
+      if (!cm) throw new StudioError(404, 'That model is not in the catalog.')
+      return profileFromCatalog(cm)
+    })
+  }
   /** How jobs get to a machine (method, address, sign-in). */
   setConnection(c: Connection, id?: string) {
     return this.run(async () => {

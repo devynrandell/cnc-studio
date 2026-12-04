@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Project, Template } from "../api/types";
 import { IconDesign, IconDraw, IconPhoto } from "../components/Icons";
+import { IAllProjects, TBox, TBracket, TCoaster, TCuttingBoard, TGeneric, TSign, TTray } from "../components/ToolIcons";
 import { useApp } from "../state";
 
 const START: Record<string, string> = {
@@ -12,6 +13,7 @@ const SHORT: Record<string, string> = {
   cutting_board: "juice groove option", coaster: "with initials", sign: "round or plaque", tray: "carved from one board", box: "carved from a block", bracket: "shelf support",
 };
 const ORDER = ["cutting_board", "coaster", "sign", "tray", "box", "bracket"];
+const TICON: Record<string, (p: { size?: number }) => React.ReactElement> = { cutting_board: TCuttingBoard, coaster: TCoaster, sign: TSign, tray: TTray, box: TBox, bracket: TBracket };
 
 /** The animated voice "core": rotating rings around a pulsing level meter. */
 function Core() {
@@ -79,24 +81,21 @@ export function Home() {
         </div>
       </section>
 
-      <aside className="hud-side" aria-label="Quick start">
-        <h2>Quick start</h2>
-        <div className="quick-grid">
-          {templates.map((t) => (
-            <button key={t.key} className={`quick${t.key === "cutting_board" ? " featured" : ""}`} onClick={() => pick(t)} title={t.blurb}>
-              <b>{t.label}</b><span>{SHORT[t.key] ?? t.blurb}</span>
-            </button>
-          ))}
-        </div>
+      <nav className="hud-rail" aria-label="Quick start">
+        <span className="rail-label" aria-hidden="true">START</span>
+        {templates.map((t) => { const Ic = TICON[t.key] ?? TGeneric; return (
+          <button key={t.key} className={`rail-btn tip tip-l${t.key === "cutting_board" ? " featured" : ""}`} data-tip={`${t.label} — ${SHORT[t.key] ?? t.blurb}`} aria-label={`Start a ${t.label}`} onClick={() => pick(t)}><Ic size={24} /></button>); })}
         {recent.length > 0 && <>
-          <h2>Recent</h2>
+          <span className="rail-sep" aria-hidden="true" />
+          <span className="rail-label" aria-hidden="true">RECENT</span>
           {recent.map((p) => (
-            <button key={p.id} className="recent" onClick={() => open(p)}>
-              <span>{p.name}</span><span className="st">{p.status}</span>
-            </button>
-          ))}
+            <button key={p.id} className="rail-btn rail-recent tip tip-l" data-tip={`${p.name} (${p.status})`} aria-label={`Open ${p.name}`} onClick={() => open(p)}>
+              {p.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "··"}
+            </button>))}
         </>}
-      </aside>
+        <span className="rail-sep" aria-hidden="true" />
+        <button className="rail-btn tip tip-l" data-tip="All projects" aria-label="All projects" onClick={() => go("projects")}><IAllProjects size={24} /></button>
+      </nav>
     </div>
   );
 }
