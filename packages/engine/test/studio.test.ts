@@ -165,7 +165,8 @@ test('several machines of different types; the active one drives everything', as
   expect((await s.machineProfile()).name).toBe('Shop laser')
   expect((await s.limits()).max_part_mm).toEqual([594, 394])
   const p = await s.projectFromTemplate('coaster', { diameter_mm: 100 })
-  await expect(s.cam(p.id, {})).rejects.toThrow('laser engraver')
+  const lc = await s.cam(p.id, { material: 'plywood' })
+  expect(lc.laser.material).toBe('plywood')
   await s.selectMachine(printer.id!)
   await expect(s.machineConnect('simulator')).rejects.toThrow('3D printers')
   // persisted and restored

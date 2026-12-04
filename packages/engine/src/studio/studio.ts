@@ -77,7 +77,7 @@ export function toStudioError(e: unknown): StudioError {
   if (e instanceof MachineRefused) return new StudioError(409, e.message, true)
   if (e instanceof MachineError) return new StudioError(502, e.message)
   if (e instanceof EngineError) return new StudioError(422, e.message)
-  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
+  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|LaserError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
   return new StudioError(500, e instanceof Error ? e.message : String(e))
 }
 
@@ -400,7 +400,7 @@ export class Studio {
       const state = p.state ?? newConvState()
       if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
       const kind = machineKind(this.lib.machine)
-      if (kind !== 'router' && kind !== 'mill') {
+      if (kind !== 'router' && kind !== 'mill' && kind !== 'laser') {
         const label = MACHINE_KINDS.find(k => k.kind === kind)!.label.toLowerCase()
         throw new StudioError(409, `Your selected machine is a ${label}. Making files for a ${label} is coming soon; select a CNC router or mill under Machines to make toolpaths now.`)
       }
@@ -410,8 +410,10 @@ export class Studio {
       await this.store.putJob(job)
       let out
       try {
-        out = await this.compute.runCam({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() },
-          ...(onProgress ? [onProgress] as const : []))
+        out = kind === 'laser'
+          ? await this.compute.runLaser({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() })
+          : await this.compute.runCam({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() },
+            ...(onProgress ? [onProgress] as const : []))
       } catch (e) { job.status = 'failed'; await this.store.putJob(job); throw e }
       const r = out.report
       Object.assign(job, { status: out.ok ? 'ready' : 'blocked', ok: out.ok, files: r.files, checks: r.checks, report: r, est_time_s: r.est_time_s, notes: out.summary,
@@ -429,10 +431,26 @@ export class Studio {
         bits: r.programs.length, stock_mm: r.stock_mm, material, programs: [], check_counts: { n_pass: r.summary.n_pass, n_warn: r.summary.n_warn, n_fail: r.summary.n_fail },
         design_match: r.design_match, preview_url: job.preview, toolpath_url: `studio:toolpath/${job.id}`, operations: r.operations,
         ...(state.spec.relief ? { relief: true } : {}),
+        ...((r as any).laser ? { laser: (r as any).laser } : {}),
       }
       for (const pr of r.programs) res.programs.push({ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') })
       if (body.include_toolpath) res.toolpath = await this.toolpath(res.toolpath_url)
       return res
+    })
+  }
+
+  /** A power x speed test grid for the selected laser, to dial in a new material. */
+  laserTest(material: string, kind: 'engrave' | 'cut' = 'engrave', thickness = 3) {
+    return this.run(async () => {
+      if (machineKind(this.lib.machine) !== 'laser') throw new StudioError(409, 'Select a laser under Machines to make a material test.')
+      const out = await this.compute.runLaserTest(this.libData(), material, kind, thickness)
+      const r = out.report
+      const job: JobRec = { id: uid(), project_id: '', created: now(), kind: 'plan', status: out.ok ? 'ready' : 'blocked', ok: out.ok, files: r.files, material, est_time_s: r.est_time_s,
+        finished: null, notes: out.summary, report: r, checks: r.checks, gcode: out.gcode, preview: pngUrl(out.preview) }
+      await this.store.putJob(job)
+      const pr = r.programs[0]!
+      return { job_id: job.id, ok: out.ok, summary: out.summary, warnings: out.warnings, blocking_reasons: out.blocking_reasons, est_time_s: r.est_time_s, stock_mm: r.stock_mm,
+        preview_url: job.preview, file: pr.file, download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') }
     })
   }
 
@@ -447,7 +465,7 @@ export class Studio {
       const j = await this.job(m[1]!)
       const files = j.files.filter(f => f.endsWith('.nc'))
       if (!files.length || !j.report) throw new StudioError(404, 'No toolpath for this job.')
-      const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '')] as [string, string, ReturnType<typeof parseGcode>])
+      const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '', !!j.report.laser)] as [string, string, ReturnType<typeof parseGcode>])
       return toolpathJson(parsed, this.lib.machine, j.report.stock_mm)
     })
   }

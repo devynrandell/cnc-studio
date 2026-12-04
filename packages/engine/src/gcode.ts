@@ -5,6 +5,8 @@ import { fmtG } from './util'
 
 const ALLOWED_G = new Set([0, 1, 2, 3, 4, 17, 21, 54, 90, 94])
 const ALLOWED_M = new Set([3, 5, 2, 30])
+/** a laser also uses M4 (dynamic power) and M8/M9 (air assist) */
+const LASER_M = new Set([3, 4, 5, 2, 30, 8, 9])
 const WORD = () => /([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))/g
 
 export interface Seg {
@@ -56,7 +58,7 @@ export interface Parsed {
   lines: number
 }
 
-export function parseGcode(text: string): Parsed {
+export function parseGcode(text: string, laser = false): Parsed {
   const P: Parsed = { segs: [], issues: [], unknown: [], spindleRpms: [], firstMotionLine: null, unitsMmBeforeMotion: false,
     absBeforeMotion: false, spindleOnLine: null, dwellAfterSpindle: false, endsSpindleOff: false, ended: false, lines: 0 }
   let pos: P3 = [0, 0, 0]
@@ -86,7 +88,7 @@ export function parseGcode(text: string): Parsed {
     for (const g of gcodes) if (!ALLOWED_G.has(g)) P.unknown.push([n, `G${fmtG(g)}`])
     for (const m of mcodes) {
       const mi = Math.trunc(m)
-      if (!ALLOWED_M.has(mi)) P.unknown.push([n, `M${fmtG(m)}`])
+      if (!(laser ? LASER_M : ALLOWED_M).has(mi)) P.unknown.push([n, `M${fmtG(m)}`])
       if (mi === 3) { spindle = true; if (P.spindleOnLine === null) P.spindleOnLine = n }
       else if (mi === 5) spindle = false
       else if (mi === 2 || mi === 30) { P.ended = true; P.endsSpindleOff = !spindle }

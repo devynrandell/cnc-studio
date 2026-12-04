@@ -89,6 +89,10 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
         </>}
 
         {kind === "laser" && m.laser && <>
+          <label className="field"><span>Laser type</span>
+            <select className="input" value={m.laser.source ?? "diode"} onChange={(e) => set({ laser: { ...m.laser!, source: e.target.value as "diode" | "co2" | "fiber" } })}>
+              <option value="diode">Diode (blue light)</option><option value="co2">CO2 (glass tube)</option><option value="fiber">Fiber</option>
+            </select></label>
           <Num label="Laser power" unit="W" step={0.5} value={m.laser.power_w} onChange={(v) => set({ laser: { ...m.laser!, power_w: v } })} help="The optical output on the module's label (not the electrical input)." />
           <Num label="Full-power S value" value={m.laser.s_max} onChange={(v) => set({ laser: { ...m.laser!, s_max: v } })} help="GRBL setting $30 — usually 1000 or 255." />
           <Num label="Line width (kerf)" unit="mm" step={0.01} value={m.laser.kerf_mm} onChange={(v) => set({ laser: { ...m.laser!, kerf_mm: v } })} />
@@ -140,7 +144,7 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
 const SUPPORT: Record<MachineKind, string> = {
   router: "Full support: designs, toolpaths, simulator checks and machine control.",
   mill: "Full support: designs, toolpaths, simulator checks and machine control.",
-  laser: "Machine control works now; laser engraving and cutting files are coming next.",
+  laser: "Laser engraving, cutting, photo engraving and material tests are ready on the Make tab.",
   plasma: "Machine control works now; plasma cutting files are coming soon.",
   printer: "3D printing (slicing and printer control) is coming soon.",
 };

@@ -6,6 +6,14 @@ import { MachineError, MachineRefused, sleep, type MachineClient, type MachineSt
 import { backEdgePoint, cornerFromEdges, edgeAngle, frontEdgePoint, fromBoard, judge, leftEdgePoint, placementToJSON, programXYBounds,
   rightEdgePoint, rotateGcode, toBoard, type Placement } from './placement'
 
+/** A laser's dry run: the same moves with the laser at zero power. */
+export function laserDryRunGcode(text: string): string {
+  return text.split(/\r?\n/).map(line => {
+    const i = line.indexOf('('), code = i < 0 ? line : line.slice(0, i), rest = i < 0 ? '' : line.slice(i)
+    return code.replace(/S\s*[-+]?\d*\.?\d+/gi, 'S0').replace(/\bM8\b/g, 'M9') + rest
+  }).join('\n')
+}
+
 /** Shift every Z up by liftMm so the first run cuts only air. */
 export function airCutGcode(text: string, liftMm = 25): string {
   const out = text.split(/\r?\n/).map(line => {
@@ -83,7 +91,7 @@ export class MachineController {
     if (o.first_run && !(o.air_cut || o.confirm_first_run)) throw new MachineRefused('This is the first run of this job. Do an air cut first (the bit stays above the wood), or confirm you have already done one.')
     const st = await this.requireSafe()
     if (!st.homed && !['fluidnc', 'grbl'].includes(this.client.kind)) throw new MachineRefused('Home the machine first.')
-    const parsed = parseGcode(gcode)
+    const parsed = parseGcode(gcode, (this.profile.kind ?? 'router') === 'laser')
     if (parsed.unknown.length) throw new MachineRefused('The file has commands that are not allowed: ' + parsed.unknown.slice(0, 3).map(u => u[1]).join(', '))
     let rotated = false
     if (this.placement?.ok && Math.abs(this.placement.angle_deg) >= 0.01) { gcode = rotateGcode(gcode, this.placement.angle_deg); rotated = true }
@@ -95,7 +103,7 @@ export class MachineController {
           throw new MachineRefused("With the board where it is, part of the job would run past the machine's travel. Move the board further onto the bed and scan it again.")
       }
     }
-    if (o.air_cut) { gcode = airCutGcode(gcode); name = /\.\w+$/.test(name) ? name.replace(/(\.\w+)$/, '_aircut$1') : name + '_aircut' }
+    if (o.air_cut) { gcode = (this.profile.kind ?? 'router') === 'laser' ? laserDryRunGcode(gcode) : airCutGcode(gcode); name = /\.\w+$/.test(name) ? name.replace(/(\.\w+)$/, '_aircut$1') : name + '_aircut' }
     const path = await this.client.upload(name, gcode)
     await this.client.runJob(path)
     this.event('job_started', { file: name, air_cut: !!o.air_cut, rotated })

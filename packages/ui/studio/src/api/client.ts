@@ -3,7 +3,7 @@
 import { StudioError, type RGBA } from "@cnc-studio/engine";
 import type { ImportResult, CadModel } from "../lib/cad";
 import { studio } from "../studio";
-import type { CamResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
+import type { CamResult, LaserTestResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public refused = false) { super(message); }
@@ -89,6 +89,7 @@ export const api = {
   limits: () => call<LibraryLimits>(() => studio().limits()),
   feeds: (material: string, tool: string) => call<Feeds>(() => studio().feeds(material, tool)),
   machineProfile: () => call<MachineProfile>(() => studio().machineProfile()),
+  laserTest: (material: string, kind: "engrave" | "cut" = "engrave", thickness = 3) => call<LaserTestResult>(() => studio().laserTest(material, kind, thickness)),
   saveMachineProfile: (m: Partial<MachineProfile>, id?: string) => call<MachineProfile>(() => studio().putMachineProfile(m as any, id)),
   machines: () => call<{ machines: MachineProfile[]; active_id: string; kinds: { kind: MachineKind; label: string; blurb: string }[] }>(() => studio().machines()),
   addMachine: (kind: MachineKind, name?: string) => call<MachineProfile>(() => studio().addMachine(kind, name)),

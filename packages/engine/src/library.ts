@@ -54,7 +54,9 @@ export const MACHINE_KINDS: { kind: MachineKind; label: string; blurb: string }[
   { kind: 'plasma', label: 'Plasma table', blurb: 'Cut sheet steel and aluminium' },
   { kind: 'printer', label: '3D printer', blurb: 'Print plastic parts layer by layer' },
 ]
+export type LaserSource = 'diode' | 'co2' | 'fiber'
 export interface LaserSettings {
+  /** diode (blue), CO2 (tube) or fiber */ source?: LaserSource
   /** optical output power, W */ power_w: number
   /** the controller's S value for 100% power (GRBL $30) */ s_max: number
   /** M4 dynamic power (power follows speed in corners) instead of M3 constant */ dynamic_power: boolean
@@ -112,7 +114,7 @@ export function machinePreset(kind: MachineKind): MachineProfile {
       max_plunge_mm_min: 300, rapid_mm_min: 3000, max_ramp_deg: 5, max_shank_mm: 10, stock_margin_mm: 10, probe_plate_thickness_mm: 10 }
     case 'laser': return { ...base, kind, name: 'My laser engraver', travel_mm: [400, 400, 50], spindle_rpm: [0, 1000], max_feed_mm_min: 6000,
       max_plunge_mm_min: 6000, rapid_mm_min: 6000, max_shank_mm: 0, stock_margin_mm: 3, clearance_z: 0, safe_z: 0, spindle_wait_s: 0, interlock: false,
-      laser: { power_w: 10, s_max: 1000, dynamic_power: true, air_assist: true, kerf_mm: 0.1 } }
+      laser: { source: 'diode', power_w: 10, s_max: 1000, dynamic_power: true, air_assist: true, kerf_mm: 0.1 } }
     case 'plasma': return { ...base, kind, name: 'My plasma table', travel_mm: [1220, 1220, 80], spindle_rpm: [0, 0], max_feed_mm_min: 8000,
       max_plunge_mm_min: 1000, rapid_mm_min: 10000, max_shank_mm: 0, stock_margin_mm: 10, clearance_z: 15, safe_z: 5, spindle_wait_s: 0, interlock: false,
       plasma: { amps: 45, kerf_mm: 1.5, pierce_delay_s: 0.5, pierce_height_mm: 3.8, cut_height_mm: 1.5, thc: true } }
@@ -145,7 +147,8 @@ export function validateMachine(m: MachineProfile): string[] {
   if (kind === 'laser') {
     const l = m.laser
     if (!l) bad.push('Laser settings are missing')
-    else { range(l.power_w, 0.5, 200, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
+    else { if (l.source && !['diode', 'co2', 'fiber'].includes(l.source)) bad.push('Laser type must be diode, CO2 or fiber')
+      range(l.power_w, 0.5, 200, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
   }
   if (kind === 'plasma') {
     const p = m.plasma

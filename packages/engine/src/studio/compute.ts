@@ -9,7 +9,8 @@ import type { FeedOverride } from '../feeds'
 import { parseGcode } from '../gcode'
 import type { RGBA } from '../image'
 import { jobReport, humanSummary, verifyPlan, type VerifiedJob } from '../jobs'
-import { Library, type LibraryData } from '../library'
+import { Library, type LibraryData, type MachineProfile } from '../library'
+import { laserPreview, laserTestGrid, planLaserDesign, planLaserPhoto, type Gray, type LaserOverride, type LaserPlan, type PhotoMode } from '../laser'
 import { designMeta } from '../part'
 import { encodePng } from '../png'
 import { renderPreview, renderThumbnail } from '../preview'
@@ -67,6 +68,7 @@ export interface CamBody {
   material?: string | null; tabs?: boolean; tab_count?: number | null; tab_width?: number; tab_height?: number; stock_margin?: number | null; ramp_deg?: number
   through_extra?: number; pocket_tool?: string | null; profile_tool?: string | null; engrave_tool?: string | null; feed_overrides?: Record<string, FeedOverride>
   detail?: 'fine' | 'normal' | 'fast'; op_order?: string[] | null; skip_ops?: string[]; include_toolpath?: boolean
+  /** laser only */ laser_overrides?: Record<string, LaserOverride>; line_interval_mm?: number; photo_mode?: PhotoMode; invert?: boolean; contrast?: number; brightness?: number
 }
 export interface CamIn { spec: Spec; relief?: ReliefJSON | null; body: CamBody; material: string; projectName: string; libData: Partial<LibraryData> | null }
 export interface CamOut {
@@ -138,6 +140,69 @@ export function runTrace(img: RGBA, o: TraceOptions, strokeOnly: boolean, mode: 
     paths: traceSketchPaths(t), mode }
 }
 
+// ------------------------------------------------------------------------------------------------ laser
+export interface LaserIn {
+  spec: Spec; raster?: RasterJSON | null; relief?: ReliefJSON | null; material: string; projectName: string; libData: Partial<LibraryData> | null
+  body: CamBody
+}
+export interface RasterJSON { w: number; h: number; b64: string; width_mm: number }
+const b64ToBytes = (b: string) => Uint8Array.from(atob(b), c => c.charCodeAt(0))
+
+function laserReport(plan: LaserPlan, m: MachineProfile) {
+  const l = m.laser!
+  const tool = `Laser ${l.power_w} W ${(l.source ?? 'diode') === 'co2' ? 'CO2' : (l.source ?? 'diode')}`
+  const n = plan.checks.reduce((a, c) => ({ ...a, [`n_${c.status}`]: a[`n_${c.status}` as 'n_pass'] + 1 }), { n_pass: 0, n_warn: 0, n_fail: 0 })
+  const ops = plan.ops.filter(o => !o.skipped)
+  return {
+    stock_mm: plan.stock, origin_offset: [0, 0], material: plan.material.key, est_time_s: plan.est_time_s, warnings: plan.warnings, unreachable: {},
+    operations: plan.ops.map(o => ({ id: o.id, kind: o.kind, label: o.label, tool_key: 'laser', tool, skipped: o.skipped })),
+    programs: [{ file: plan.filename, tool, tool_key: 'laser', est_time_s: plan.est_time_s, cut_length_mm: plan.burn_len_mm,
+      feeds: { rpm: 0, feed: ops[0]?.feed ?? 0, plunge: 0, doc: 0, stepover: 0, chip_load_mm: 0, note: '', source: 'Laser starting points', formula: 'power % and speed per step' },
+      ops: ops.map(o => ({ op: `${o.label}: ${o.power_pct}% at ${o.feed} mm/min${o.passes > 1 ? `, ${o.passes} passes` : ''}`, passes: o.passes, kind: o.kind })) }],
+    ok: plan.ok, summary: { ok: plan.ok, ...n, blocking_reasons: plan.blocking, warnings: [] }, design_match: null, sim_deepest_mm: 0,
+    checks: { [plan.filename]: plan.checks }, job_checks: [], files: [plan.filename, 'preview.png', 'thumbnail.png'], created: Date.now() / 1000,
+    laser: { ops: plan.ops, material: plan.material.key, material_name: plan.material.name, burn_m: pyRound(plan.burn_len_mm / 1000, 2) },
+  }
+}
+
+async function laserOut(plan: LaserPlan, m: MachineProfile, summary: string): Promise<CamOut> {
+  const pv = laserPreview(plan, m)
+  const th = laserPreview(plan, m, 160)
+  return { ok: plan.ok, summary, report: laserReport(plan, m) as any, gcode: { [plan.filename]: plan.gcode },
+    preview: await encodePng(pv.data, pv.width, pv.height), thumbnail: await encodePng(th.data, th.width, th.height),
+    blocking_reasons: plan.blocking, warnings: plan.warnings }
+}
+
+/** Laser job for a project: a 2D design (cut + engrave), an engraved photo, or a 3D carving engraved as a greyscale picture. */
+export async function runLaser(i: LaserIn): Promise<CamOut> {
+  const lib = libraryFrom(i.libData)
+  const m = lib.machine
+  const b = i.body
+  const opts = { material: i.material, project_name: i.projectName, overrides: b.laser_overrides, skip_ops: b.skip_ops, line_interval_mm: b.line_interval_mm }
+  if (i.raster || i.relief) {
+    let g: Gray, width: number
+    if (i.raster) { g = { w: i.raster.w, h: i.raster.h, data: b64ToBytes(i.raster.b64) }; width = i.raster.width_mm }
+    else {
+      const r = reliefFromJSON(i.relief!)
+      const data = new Uint8Array(r.nx * r.ny)
+      for (let j = 0; j < r.ny; j++) for (let x = 0; x < r.nx; x++) data[(r.ny - 1 - j) * r.nx + x] = Math.round(255 * (1 - r.depth[j * r.nx + x]! / Math.max(r.max_depth, 1e-6)))
+      g = { w: r.nx, h: r.ny, data }; width = r.width
+    }
+    const plan = planLaserPhoto(g, m, { ...opts, width_mm: Math.min(width, m.travel_mm[0]! - 4), mode: b.photo_mode ?? (i.relief ? 'grayscale' : 'dither'), invert: b.invert, contrast: b.contrast, brightness: b.brightness })
+    return laserOut(plan, m, `Laser photo engraving, ${plan.stock[0].toFixed(0)} x ${plan.stock[1].toFixed(0)} mm on ${plan.material.name.toLowerCase()}`)
+  }
+  const built = i.spec.cad ? finishPart(i.spec, compileModel(i.spec.cad as CadModel), lib) : buildPart(i.spec, lib)
+  const a = built.analysis
+  const plan = planLaserDesign({ outline: a.outline, holes: a.through_holes, engrave: a.pockets.map(([, r]) => r), thickness: a.thickness }, m, opts)
+  return laserOut(plan, m, `${describeSpec(i.spec)}, laser-cut from ${plan.material.name.toLowerCase()}`)
+}
+
+export async function runLaserTest(libData: Partial<LibraryData> | null, material: string, kind: 'engrave' | 'cut', thickness: number): Promise<CamOut> {
+  const lib = libraryFrom(libData)
+  const plan = laserTestGrid(lib.machine, material, { kind, thickness })
+  return laserOut(plan, lib.machine, `Material test grid (${kind}) for ${plan.material.name.toLowerCase()}`)
+}
+
 /** Everything the worker exposes. */
-export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace }
+export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest }
 export type ComputeApi = { [K in keyof typeof COMPUTE]: (...a: Parameters<(typeof COMPUTE)[K]>) => Promise<Awaited<ReturnType<(typeof COMPUTE)[K]>>> }

@@ -6,6 +6,7 @@ import { GcodeView } from "../components/GcodeView";
 import { ToolpathViewer } from "../components/ToolpathViewer";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
+import { LaserMake } from "./LaserMake";
 
 const WOOD: Record<string, string> = {
   pine: "linear-gradient(100deg,#e8c48a,#d9a95f 40%,#e9c88e 70%,#cf9f58)", hardwood: "linear-gradient(100deg,#6d4128,#8a5636 45%,#5c3520 75%,#7b4b2c)",
@@ -27,6 +28,11 @@ const SETUP0: Setup = { pocket_tool: "", profile_tool: "", engrave_tool: "", tab
 const THICK = [{ label: "1/4 in", mm: 6.35 }, { label: "1/2 in", mm: 12.7 }, { label: "3/4 in", mm: 19.05 }];
 
 export function Make() {
+  const { profile } = useApp();
+  return (profile?.kind ?? "router") === "laser" ? <LaserMake /> : <CncMake />;
+}
+
+function CncMake() {
   const { projectId, go, cam, setCam, showError, can } = useApp();
   const [project, setProject] = useState<Project | null>(null);
   const [materials, setMaterials] = useState<Material[]>([]);

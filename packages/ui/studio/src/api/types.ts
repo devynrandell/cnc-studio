@@ -55,7 +55,10 @@ export interface CamResult {
   est_time_s: number; bits: number; stock_mm: number[]; material: string; programs: CamProgram[];
   check_counts: { n_pass: number; n_warn: number; n_fail: number }; preview_url: string; toolpath_url: string;
   operations?: CamOperation[];
+  laser?: { ops: LaserOp[]; material: string; material_name: string; burn_m: number };
 }
+export interface LaserOp { id: string; kind: string; label: string; feed: number; power_pct: number; passes: number; skipped: boolean }
+export interface LaserTestResult { job_id: string; ok: boolean; summary: string; warnings: string[]; blocking_reasons: string[]; est_time_s: number; stock_mm: number[]; preview_url: string; file: string; download_url: string }
 export interface CamOperation { id: string; kind: string; label: string; tool_key: string; tool: string; skipped: boolean }
 
 export type MachineState = "Idle" | "Run" | "Hold" | "Alarm" | "Door" | "Home" | "Jog" | "Check" | "Sleep" | "Disconnected";
@@ -76,7 +79,7 @@ export interface Tool {
 export interface LibraryLimits { max_through_mm: number; max_shank_mm: number; tools_in_rack: number; tools_total: number }
 export interface Feeds { rpm: number; feed: number; plunge: number; doc: number; stepover: number; chip_load_mm: number; note: string; source: string; formula: string }
 export type MachineKind = "router" | "mill" | "laser" | "plasma" | "printer";
-export interface LaserSettings { power_w: number; s_max: number; dynamic_power: boolean; air_assist: boolean; kerf_mm: number }
+export interface LaserSettings { source?: "diode" | "co2" | "fiber"; power_w: number; s_max: number; dynamic_power: boolean; air_assist: boolean; kerf_mm: number }
 export interface PlasmaSettings { amps: number; kerf_mm: number; pierce_delay_s: number; pierce_height_mm: number; cut_height_mm: number; thc: boolean }
 export interface PrinterSettings { nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean; firmware: "marlin" | "klipper"; origin_center: boolean }
 export interface MachineProfile {
