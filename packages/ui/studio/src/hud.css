@@ -428,3 +428,8 @@ button:not(.core-btn) { border-radius: 0; }
 .cad3d-tree:hover .cad3d-tree-inner, .cad3d-tree:focus-within .cad3d-tree-inner, .cad3d-tree.pinned .cad3d-tree-inner { opacity: 1; }
 .cad3d-view { min-height: calc(100vh - 210px); }
 @media (max-width: 900px) { .cad3d-top { grid-template-columns: 1fr; } }
+/* the icon buttons reset every style (all: unset), which also dropped the positioning the hover bubble hangs from */
+.ibtn.tip, .rail-btn.tip, .cad3d-explode.tip { position: relative; }
+.cad3d-top { position: relative; z-index: 40; }
+.ibtn:disabled { opacity: 1; }
+.ibtn:disabled > svg { opacity: .35; }
