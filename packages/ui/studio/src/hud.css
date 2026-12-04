@@ -433,3 +433,19 @@ button:not(.core-btn) { border-radius: 0; }
 .cad3d-top { position: relative; z-index: 40; }
 .ibtn:disabled { opacity: 1; }
 .ibtn:disabled > svg { opacity: .35; }
+
+/* ---- machine switcher (header) */
+.mp-wrap { position: relative; }
+.mp-caret { margin-left: 6px; font-size: 10px; opacity: .8; }
+.mp-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 80; min-width: 300px; max-width: 380px; max-height: 70vh; overflow: auto;
+  background: #08131c; border: 1px solid var(--accent); box-shadow: 0 10px 30px rgba(0, 0, 0, .55); display: grid; padding: 4px; }
+.mp-item { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border: 1px solid transparent; }
+.mp-item:hover:not(:disabled), .mp-item:focus-visible { border-color: var(--accent); outline: none; }
+.mp-item:disabled { opacity: .45; cursor: default; }
+.mp-item.on { background: rgba(63, 224, 255, .1); }
+.mp-check { width: 16px; color: var(--accent); text-align: center; }
+.mp-text { display: grid; gap: 1px; min-width: 0; }
+.mp-text b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-text span { font-size: 12px; color: var(--text-dim); }
+.mp-manage { border-top: 1px solid var(--line-soft); margin-top: 4px; }
+.mp-note { font-size: 12px; color: var(--text-dim); padding: 6px 10px; }
