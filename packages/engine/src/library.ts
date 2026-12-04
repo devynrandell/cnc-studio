@@ -46,7 +46,36 @@ export interface Tool {
 }
 export const radius = (t: Tool) => t.diameter / 2
 
+export type MachineKind = 'router' | 'mill' | 'laser' | 'plasma' | 'printer'
+export const MACHINE_KINDS: { kind: MachineKind; label: string; blurb: string }[] = [
+  { kind: 'router', label: 'CNC router', blurb: 'Wood, plastics and soft metals with spinning bits' },
+  { kind: 'mill', label: 'CNC mill', blurb: 'Rigid machine for metal parts' },
+  { kind: 'laser', label: 'Laser engraver', blurb: 'Engrave and cut wood, acrylic, leather and more' },
+  { kind: 'plasma', label: 'Plasma table', blurb: 'Cut sheet steel and aluminium' },
+  { kind: 'printer', label: '3D printer', blurb: 'Print plastic parts layer by layer' },
+]
+export interface LaserSettings {
+  /** optical output power, W */ power_w: number
+  /** the controller's S value for 100% power (GRBL $30) */ s_max: number
+  /** M4 dynamic power (power follows speed in corners) instead of M3 constant */ dynamic_power: boolean
+  air_assist: boolean
+  /** width of the burned line, mm */ kerf_mm: number
+}
+export interface PlasmaSettings {
+  amps: number; kerf_mm: number; pierce_delay_s: number; pierce_height_mm: number; cut_height_mm: number
+  /** torch height control on the table */ thc: boolean
+}
+export interface PrinterSettings {
+  nozzle_mm: number; filament_mm: number; hotend_max_c: number; bed_max_c: number; heated_bed: boolean
+  firmware: 'marlin' | 'klipper'; /** bed origin in the centre (delta / some printers) */ origin_center: boolean
+}
+
 export interface MachineProfile {
+  /** set when a machine is one of several in an account */ id?: string
+  /** what the machine is (default: router) */ kind?: MachineKind
+  laser?: LaserSettings
+  plasma?: PlasmaSettings
+  printer?: PrinterSettings
   name: string
   travel_mm: [number, number, number]
   spindle_rpm: [number, number]
@@ -67,11 +96,74 @@ export interface MachineProfile {
 }
 
 export const defaultMachine = (): MachineProfile => ({
+  id: 'm1', kind: 'router',
   name: 'Studio 610x460 (FluidNC)', travel_mm: [610, 460, 100], spindle_rpm: [8000, 24000], max_feed_mm_min: 5000,
   max_plunge_mm_min: 1200, rapid_mm_min: 5000, max_ramp_deg: 10, max_shank_mm: 7, spoilboard_allowance_mm: 0.5,
   stock_margin_mm: 15, clearance_z: 10, safe_z: 2, spindle_wait_s: 3, interlock: true, probe_plate_thickness_mm: 19,
   probe_seek_mm_min: 150, work_origin_mm: [0, 0],
 })
+
+/** A sensible starting profile for each kind of machine (edit to match yours). */
+export function machinePreset(kind: MachineKind): MachineProfile {
+  const base = defaultMachine()
+  switch (kind) {
+    case 'router': return { ...base, kind, name: 'My CNC router' }
+    case 'mill': return { ...base, kind, name: 'My CNC mill', travel_mm: [300, 200, 250], spindle_rpm: [100, 10000], max_feed_mm_min: 2000,
+      max_plunge_mm_min: 300, rapid_mm_min: 3000, max_ramp_deg: 5, max_shank_mm: 10, stock_margin_mm: 10, probe_plate_thickness_mm: 10 }
+    case 'laser': return { ...base, kind, name: 'My laser engraver', travel_mm: [400, 400, 50], spindle_rpm: [0, 1000], max_feed_mm_min: 6000,
+      max_plunge_mm_min: 6000, rapid_mm_min: 6000, max_shank_mm: 0, stock_margin_mm: 3, clearance_z: 0, safe_z: 0, spindle_wait_s: 0, interlock: false,
+      laser: { power_w: 10, s_max: 1000, dynamic_power: true, air_assist: true, kerf_mm: 0.1 } }
+    case 'plasma': return { ...base, kind, name: 'My plasma table', travel_mm: [1220, 1220, 80], spindle_rpm: [0, 0], max_feed_mm_min: 8000,
+      max_plunge_mm_min: 1000, rapid_mm_min: 10000, max_shank_mm: 0, stock_margin_mm: 10, clearance_z: 15, safe_z: 5, spindle_wait_s: 0, interlock: false,
+      plasma: { amps: 45, kerf_mm: 1.5, pierce_delay_s: 0.5, pierce_height_mm: 3.8, cut_height_mm: 1.5, thc: true } }
+    case 'printer': return { ...base, kind, name: 'My 3D printer', travel_mm: [220, 220, 250], spindle_rpm: [0, 0], max_feed_mm_min: 12000,
+      max_plunge_mm_min: 600, rapid_mm_min: 12000, max_shank_mm: 0, stock_margin_mm: 5, clearance_z: 0, safe_z: 0, spindle_wait_s: 0, interlock: false,
+      printer: { nozzle_mm: 0.4, filament_mm: 1.75, hotend_max_c: 260, bed_max_c: 100, heated_bed: true, firmware: 'marlin', origin_center: false } }
+  }
+}
+export const machineKind = (m: MachineProfile): MachineKind => m.kind ?? 'router'
+export const isCutter = (m: MachineProfile) => ['router', 'mill'].includes(machineKind(m))
+
+/** Plain-language problems with a machine profile (empty = fine). */
+export function validateMachine(m: MachineProfile): string[] {
+  const bad: string[] = []
+  const range = (v: unknown, lo: number, hi: number, what: string) => { if (!(typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi)) bad.push(`${what} must be between ${lo} and ${hi}`) }
+  const kind = machineKind(m)
+  if (!MACHINE_KINDS.some(k => k.kind === kind)) bad.push('Unknown machine type')
+  if (typeof m.name !== 'string' || !m.name.trim() || m.name.length > 60) bad.push('Give the machine a name (up to 60 characters)')
+  if (!Array.isArray(m.travel_mm) || m.travel_mm.length !== 3) bad.push('The work area needs X, Y and Z')
+  else { range(m.travel_mm[0], 50, 4000, 'Work area X (mm)'); range(m.travel_mm[1], 50, 4000, 'Work area Y (mm)'); range(m.travel_mm[2], 0, 1000, 'Z travel (mm)') }
+  range(m.stock_margin_mm, 0, 100, 'Margin (mm)')
+  range(m.max_feed_mm_min, 100, 60000, 'Top speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
+  if (kind === 'router' || kind === 'mill') {
+    range(m.travel_mm?.[2], 20, 400, 'Z travel (mm)')
+    range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
+    range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
+    range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')
+    if (!Array.isArray(m.spindle_rpm) || m.spindle_rpm.length !== 2 || !(m.spindle_rpm[0] > 0 && m.spindle_rpm[1] >= m.spindle_rpm[0] && m.spindle_rpm[1] <= 60000)) bad.push('Spindle speed needs a lowest and highest RPM (up to 60000)')
+  }
+  if (kind === 'laser') {
+    const l = m.laser
+    if (!l) bad.push('Laser settings are missing')
+    else { range(l.power_w, 0.5, 200, 'Laser power (W)'); range(l.s_max, 1, 100000, 'Full-power S value'); range(l.kerf_mm, 0.01, 1, 'Laser line width (mm)') }
+  }
+  if (kind === 'plasma') {
+    const p = m.plasma
+    if (!p) bad.push('Plasma settings are missing')
+    else { range(p.amps, 10, 200, 'Plasma current (A)'); range(p.kerf_mm, 0.3, 5, 'Kerf (mm)'); range(p.pierce_delay_s, 0, 5, 'Pierce delay (s)')
+      range(p.pierce_height_mm, 0.5, 15, 'Pierce height (mm)'); range(p.cut_height_mm, 0.2, 10, 'Cut height (mm)') }
+  }
+  if (kind === 'printer') {
+    const p = m.printer
+    if (!p) bad.push('Printer settings are missing')
+    else { range(p.nozzle_mm, 0.1, 2, 'Nozzle size (mm)'); if (![1.75, 2.85, 3].includes(p.filament_mm)) bad.push('Filament must be 1.75, 2.85 or 3 mm')
+      range(p.hotend_max_c, 150, 500, 'Hotend max temperature (°C)'); range(p.bed_max_c, 0, 150, 'Bed max temperature (°C)')
+      if (!['marlin', 'klipper'].includes(p.firmware)) bad.push('Firmware must be Marlin or Klipper') }
+  }
+  if ((kind === 'router' || kind === 'mill') && Array.isArray(m.travel_mm) && (m.travel_mm[0]! - 2 * m.stock_margin_mm < 50 || m.travel_mm[1]! - 2 * m.stock_margin_mm < 50))
+    bad.push('That margin leaves no room for a part on this work area')
+  return bad
+}
 
 const mat = (m: Partial<Material> & Pick<Material, 'key' | 'name'>): Material => ({
   group: 'wood', advanced: false, chip_load_range_in: [0.005, 0.02], chip_load_in: 0.006, rpm: 18000, doc_factor: 0.5,
@@ -173,25 +265,45 @@ export function validateTool(t: Tool): string[] {
   return e
 }
 
-export interface LibraryData { materials: Material[]; tools: Tool[]; machine: MachineProfile; removed_tools: string[] }
+export interface LibraryData { materials: Material[]; tools: Tool[]; machine: MachineProfile; removed_tools: string[]; machines?: MachineProfile[]; active_machine?: string }
 
 /** In-memory libraries. The app persists `toJSON()` and rebuilds with `Library.fromJSON()`. */
 export class Library {
   materials: Map<string, Material>
   tools: Map<string, Tool>
-  machine: MachineProfile
+  /** every machine in the account; `machine` is the active one */
+  machines: MachineProfile[]
+  activeMachine: string
   removedTools: Set<string>
+  get machine(): MachineProfile { return this.machines.find(m => m.id === this.activeMachine) ?? this.machines[0]! }
+  set machine(m: MachineProfile) {
+    const id = m.id ?? this.machine?.id ?? 'm1'
+    const i = this.machines.findIndex(x => x.id === id)
+    const v = { ...m, id, kind: machineKind(m) }
+    if (i >= 0) this.machines[i] = v; else this.machines.push(v)
+    this.activeMachine = id
+  }
 
   constructor(data?: Partial<LibraryData>) {
     this.materials = new Map((data?.materials ?? DEFAULT_MATERIALS).map(m => [m.key, structuredClone(m)]))
     this.removedTools = new Set(data?.removed_tools ?? [])
     this.tools = new Map((data?.tools ?? DEFAULT_TOOLS).map(t => [t.key, structuredClone(t)]))
     if (data?.tools) for (const t of DEFAULT_TOOLS) if (!this.tools.has(t.key) && !this.removedTools.has(t.key)) this.tools.set(t.key, structuredClone(t))
-    this.machine = { ...defaultMachine(), ...(data?.machine ?? {}) }
+    const fill = (m: Partial<MachineProfile>, i: number): MachineProfile => {
+      const kind = (m.kind ?? 'router') as MachineKind
+      const p = machinePreset(kind)
+      return { ...p, ...m, id: m.id ?? `m${i + 1}`, kind,
+        ...(kind === 'laser' ? { laser: { ...p.laser!, ...(m.laser ?? {}) } } : {}),
+        ...(kind === 'plasma' ? { plasma: { ...p.plasma!, ...(m.plasma ?? {}) } } : {}),
+        ...(kind === 'printer' ? { printer: { ...p.printer!, ...(m.printer ?? {}) } } : {}) }
+    }
+    const list = data?.machines?.length ? data.machines : [{ ...defaultMachine(), ...(data?.machine ?? {}) }]
+    this.machines = list.map(fill)
+    this.activeMachine = data?.active_machine && this.machines.some(m => m.id === data.active_machine) ? data.active_machine : this.machines[0]!.id!
   }
   static fromJSON(d: Partial<LibraryData> | null | undefined) { return new Library(d ?? undefined) }
   toJSON(): LibraryData {
-    return { materials: [...this.materials.values()], tools: [...this.tools.values()], machine: this.machine, removed_tools: [...this.removedTools].sort() }
+    return { materials: [...this.materials.values()], tools: [...this.tools.values()], machine: this.machine, removed_tools: [...this.removedTools].sort(), machines: this.machines, active_machine: this.activeMachine }
   }
 
   resolveMaterial(name: string): Material {

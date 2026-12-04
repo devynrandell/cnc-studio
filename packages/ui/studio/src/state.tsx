@@ -4,8 +4,8 @@ import type { CamResult, Health, MachineProfile, MachineStatus } from "./api/typ
 import { setBed } from "./bed";
 import { useMachine } from "./hooks/useMachine";
 
-export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools" | "settings";
-const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools", "settings"];
+export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools" | "settings" | "machines";
+const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools", "settings", "machines"];
 export const routeFromHash = (h: string): Route => {
   const r = h.replace(/^#\/?/, "").split("/")[0] as Route;
   return ROUTES.includes(r) ? r : "home";

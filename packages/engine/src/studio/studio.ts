@@ -8,7 +8,7 @@ import { convertPost } from '../cam/post'
 import { computeFeeds } from '../feeds'
 import { parseGcode } from '../gcode'
 import { toolpathJson } from '../jobs'
-import { Library, type LibraryData, type MachineProfile, type Material, type Tool } from '../library'
+import { Library, MACHINE_KINDS, machineKind, machinePreset, validateMachine, type LibraryData, type MachineKind, type MachineProfile, type Material, type Tool } from '../library'
 import {
   FluidNCClient, GrblSerialClient, MachineController, MachineError, MachineRefused, SimulatedMachine, fromBoard, placementToJSON, requestSerialPort,
   type MachineStatus, type SerialLike,
@@ -399,6 +399,11 @@ export class Studio {
       const p = await this.proj(id)
       const state = p.state ?? newConvState()
       if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
+      const kind = machineKind(this.lib.machine)
+      if (kind !== 'router' && kind !== 'mill') {
+        const label = MACHINE_KINDS.find(k => k.kind === kind)!.label.toLowerCase()
+        throw new StudioError(409, `Your selected machine is a ${label}. Making files for a ${label} is coming soon; select a CNC router or mill under Machines to make toolpaths now.`)
+      }
       const material = body.material || state.spec.material || 'hardwood'
       const job: JobRec = { id: uid(), project_id: id, created: now(), kind: 'plan', status: 'planning', ok: null, files: [], material, est_time_s: null, finished: null,
         notes: null, report: null, checks: null, gcode: {}, preview: null }
@@ -530,28 +535,59 @@ export class Studio {
     return this.run(async () => ({ max_through_mm: this.lib.maxThroughMm(), max_shank_mm: this.lib.machine.max_shank_mm, max_part_mm: [MAX_PART_X, MAX_PART_Y], travel_mm: this.lib.machine.travel_mm, tools_in_rack: this.lib.planningTools().size, tools_total: this.lib.tools.size }))
   }
   machineProfile() { return this.run(async () => this.lib.machine) }
-  /** Change the machine profile (work area, speeds, touch plate…). Only the given fields change; each is range-checked. */
-  putMachineProfile(patch: Partial<MachineProfile>) {
+  /** Change a machine's profile (the active one unless `id` is given). Only the given fields change; each is range-checked. */
+  putMachineProfile(patch: Partial<MachineProfile>, id?: string) {
     return this.run(async () => {
-      if (this.runJobId) throw new StudioError(409, "A job is running. Change the machine settings when it's finished.")
-      const m: MachineProfile = { ...this.lib.machine, ...patch }
-      const bad: string[] = []
-      const range = (v: unknown, lo: number, hi: number, what: string) => { if (!(typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi)) bad.push(`${what} must be between ${lo} and ${hi}`) }
-      if (!Array.isArray(m.travel_mm) || m.travel_mm.length !== 3) bad.push('The work area needs X, Y and Z')
-      else { range(m.travel_mm[0], 100, 4000, 'Work area X (mm)'); range(m.travel_mm[1], 100, 4000, 'Work area Y (mm)'); range(m.travel_mm[2], 20, 400, 'Z travel (mm)') }
-      range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
-      range(m.max_feed_mm_min, 100, 60000, 'Top cutting speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
-      range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
-      range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')
-      if (!Array.isArray(m.spindle_rpm) || m.spindle_rpm.length !== 2 || !(m.spindle_rpm[0] > 0 && m.spindle_rpm[1] >= m.spindle_rpm[0] && m.spindle_rpm[1] <= 60000)) bad.push('Spindle speed needs a lowest and highest RPM (up to 60000)')
-      if (typeof m.name !== 'string' || !m.name.trim() || m.name.length > 60) bad.push('Give the machine a name (up to 60 characters)')
+      const cur = id ? this.lib.machines.find(m => m.id === id) : this.lib.machine
+      if (!cur) throw new StudioError(404, 'Machine not found.')
+      if (this.runJobId && cur.id === this.lib.machine.id) throw new StudioError(409, "A job is running. Change the machine settings when it's finished.")
+      const m: MachineProfile = { ...cur, ...patch, id: cur.id, kind: machineKind(cur),
+        ...(patch.laser ? { laser: { ...cur.laser!, ...patch.laser } } : {}), ...(patch.plasma ? { plasma: { ...cur.plasma!, ...patch.plasma } } : {}),
+        ...(patch.printer ? { printer: { ...cur.printer!, ...patch.printer } } : {}) }
+      const bad = validateMachine(m)
       if (bad.length) throw new StudioError(422, bad.join('. ') + '.')
-      if (m.travel_mm[0] - 2 * m.stock_margin_mm < 50 || m.travel_mm[1] - 2 * m.stock_margin_mm < 50) throw new StudioError(422, 'That margin leaves no room for a part on this work area.')
-      this.lib.setMachine(m)
-      if (this.machine) this.machine.profile = m
+      const i = this.lib.machines.findIndex(x => x.id === m.id)
+      this.lib.machines[i] = m
+      if (this.machine && m.id === this.lib.machine.id) this.machine.profile = m
       await this.saveLib()
       this.files.clear()
       return m
+    })
+  }
+  /** Every machine in the account and which one is selected. */
+  machines() { return this.run(async () => ({ machines: this.lib.machines, active_id: this.lib.activeMachine, kinds: MACHINE_KINDS })) }
+  addMachine(kind: MachineKind, name?: string) {
+    return this.run(async () => {
+      if (!MACHINE_KINDS.some(k => k.kind === kind)) throw new StudioError(422, 'Unknown machine type.')
+      if (this.lib.machines.length >= 20) throw new StudioError(422, 'You can have up to 20 machines.')
+      const m = { ...machinePreset(kind), id: 'm' + uid() }
+      if (name?.trim()) m.name = name.trim().slice(0, 60)
+      this.lib.machines.push(m)
+      await this.saveLib()
+      return m
+    })
+  }
+  /** Make a machine the active one: designs, toolpaths and the Control tab all use it. */
+  selectMachine(id: string) {
+    return this.run(async () => {
+      if (!this.lib.machines.some(m => m.id === id)) throw new StudioError(404, 'Machine not found.')
+      if (this.machine && id !== this.lib.activeMachine) throw new MachineRefused('Disconnect from the current machine before switching to another one.')
+      this.lib.activeMachine = id
+      this.applyLimits()
+      await this.saveLib()
+      this.files.clear()
+      return this.lib.machine
+    })
+  }
+  deleteMachine(id: string) {
+    return this.run(async () => {
+      if (!this.lib.machines.some(m => m.id === id)) throw new StudioError(404, 'Machine not found.')
+      if (this.lib.machines.length === 1) throw new StudioError(409, "That's your only machine. Add another before removing this one.")
+      if (this.machine && id === this.lib.activeMachine) throw new MachineRefused('Disconnect from this machine before removing it.')
+      this.lib.machines = this.lib.machines.filter(m => m.id !== id)
+      if (this.lib.activeMachine === id) this.lib.activeMachine = this.lib.machines[0]!.id!
+      await this.saveLib()
+      return { deleted: id, active_id: this.lib.activeMachine }
     })
   }
   feeds(material: string, tool: string) {
@@ -633,6 +669,7 @@ export class Studio {
 
   machineConnect(kind: ConnectKind, o: ConnectOpts = {}) {
     return this.run(async () => {
+      if (machineKind(this.lib.machine) === 'printer') throw new StudioError(409, "Controlling 3D printers is coming with 3D printing support. Select a router, mill, laser or plasma table under Machines to connect now.")
       if (this.machine) { await this.machine.client.disconnect(); this.machine = null; this.machineMode = 'none' }
       let client
       if (kind === 'simulator') client = new SimulatedMachine(this.lib.machine, this.simSpeed, true)
