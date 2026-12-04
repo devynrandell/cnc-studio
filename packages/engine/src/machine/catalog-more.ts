@@ -181,6 +181,17 @@ const ROUTER_ROWS: R[] = [
   ['MultiCam', '1000 Series 5×10', ft(5), ft(10), inch(12), ['4 HP spindle, 24,000 rpm'], 'fanuc', true, 'https://www.machinetools.com/en/for-sale/brand_name/MULTICAM', [6000, 24000]],
   ...([[2465, 1260], [3765, 1260], [3100, 1560], [3765, 1560], [3765, 1875], [3100, 2205], [4300, 2205]] as [number, number][]).map(([x, y]): R =>
     ['Biesse', `Rover Multi Go N G ${x}×${y}`, x, y, 200, ['Nesting machining centre, HSD spindle', '200 mm max workpiece clearance'], 'proprietary', true, 'https://www.biesse.com/na/wood/cnc-work-centres/rover-k-ft']),
+  // more production routers
+  ['Next Wave CNC', 'SHARK HD520', inch(25), inch(50), inch(7), ['Linear rails, 28 × 63 in table', 'Pendant controller, VCarve Pro included'], 'proprietary', true, 'https://www.nextwavecnc.com/shark-hd520'],
+  ['ShopSabre', 'RC8', inch(97), inch(51), inch(9), ['8 in Z clearance, 1,500 IPM rapids', 'Closed-loop drives'], 'wincnc', true, 'https://surplusrecord.com/listing/stepcraft-m-1000-cnc-router-38-5-x56-8-x7-6-work-area-2023-1053970/'],
+  ['Techno CNC', 'LC Series 3024', inch(30), inch(24), inch(8.9), ['Tabletop, closed-loop servos', '250 IPM max'], 'proprietary', true, 'https://directory.newequipment.com/classified/tabletop-cnc-router-216641.html'],
+  ['Techno CNC', 'LC Series 60120', inch(60), inch(120), inch(14.25), ['10–12 HP spindle, 8-position ATC', '12 in gantry clearance'], 'proprietary', true, 'https://www.surplusrecord.com/listing/techno-new-generation-lc-series-60120-cnc-router-60-x-120-y-14-1-4-z-6k-24k-rpm-10-hp-12-gantry-clearance-iso-30-8-tool-796387/', [6000, 24000]],
+  ['Techno CNC', 'HD Series 60120', inch(60), inch(120), null, ['HSD 4 HP spindle', 'Hand-held pendant control'], 'proprietary', true, 'https://surplusrecord.com/listing/techno-hd-series-60120-cnc-router-5-x-10-brushless-motor-hsd-4hp-spindle-474570/'],
+  ['SCM', 'Morbidelli M100', 3110, 1320, 180, ['Panel machining centre, drilling head', '180 mm over suction cups'], 'proprietary', true, 'https://www.machineseeker.nz/Haendler/71120/devitrum-szczecin'],
+  ['SCM', 'Morbidelli M200F', 3710, 1620, null, ['5-axis, 24,000 rpm (CNC Studio cuts 3-axis)'], 'proprietary', true, 'https://www.machineseeker.com/Haendler/3126326/gm-construct-bv-almere', [6000, 24000]],
+  ['SCM', 'Morbidelli N100', 2486, 1255, 150, ['Nesting machining centre'], 'proprietary', true, 'https://www.machineseeker.nz/MC-with-flat-or-grid-table/ci-2075?kd=42127'],
+  ['SCM', 'Record 125 N', 3400, 1720, 400, ['3-axis machining centre, 18,000 rpm'], 'proprietary', false, 'https://www.machineseeker.co.uk/MC-with-flat-or-grid-table/ci-2075?page=2', [6000, 18000]],
+  ['SCM', 'Accord 40 fx', 6360, 1905, 350, ['5-axis machining centre (CNC Studio cuts 3-axis)'], 'proprietary', true, 'https://www.machineseeker.com/MC-with-flat-or-grid-table/ci-2075?page=2'],
 ]
 const router = ([brand, model, x, y, z, specs, ctl, current, source, rpm]: R): CatalogModel => {
   const c = CTL[ctl]
@@ -220,6 +231,20 @@ const MILL_ROWS: M[] = [
   ['Hurco', 'VM10i', [660, 406, 508], ['CAT40, 12,000 rpm', 'WinMax control (ISNC G-code)'], 'fanuc', [100, 12000], 'https://hurco.com/products/3-axis-machining-centers/vm/vm10'],
   ['Hurco', 'VM20i', [1016, 508, 508], ['SK40, 10,000–12,000 rpm', 'WinMax control (ISNC G-code)'], 'fanuc', [100, 12000], 'https://www.directindustry.com/prod/hurco-gmbh-werkzeugmaschinen/product-5650-1960314.html'],
   ['Hurco', 'VM30i', [1270, 508, 508], ['CAT40, 12,000 rpm, 20 hp', 'WinMax control (ISNC G-code)'], 'fanuc', [100, 12000], 'https://www.machinetools.com/en/for-sale/753677-hurco-vm30i-vertical-machining-centers'],
+  ['DN Solutions', 'DNM 4500', [800, 450, 510], ['BT40, 8,000 or 12,000 rpm', 'Fanuc, Siemens or Heidenhain control'], 'fanuc', [100, 12000], 'https://mmsonline.com/products/vmcs-feature-larger-working-envelope-same-footprint'],
+  ['DN Solutions', 'DNM 5700', [1050, 570, 510], ['BT40 Big-Plus, 12,000 rpm, 18.5 kW'], 'fanuc', [100, 12000], 'https://www.machineryhouse.com.au/print?code=m8414'],
+  ['DN Solutions', 'DNM 6700', [1300, 670, 625], ['BT40 Big-Plus, 12,000 rpm, 18.5 kW'], 'fanuc', [100, 12000], 'https://www.machineryhouse.com.au/print?code=m8434'],
+  ['DN Solutions', 'DEM 4000', [550, 400, 450], ['Compact VMC, 8,000 rpm'], 'fanuc', [100, 8000], 'https://www.millscnc.co.uk/product/dem-4000/'],
+  ['Makino', 'PS65', [660, 510, 460], ['CAT40, 14,000 rpm', '30-tool ATC'], 'fanuc', [100, 14000], 'https://www.newequipment.com/home/product/55099337/26901-ps105-and-ps65-are-the-next-generation-of-vmcs', true, ['controller dialect (Makino Pro6 — ISO G-code)']],
+  ['Makino', 'PS105', [1050, 510, 460], ['CAT40, 14,000 rpm', '30-tool ATC'], 'fanuc', [100, 14000], 'https://www.newequipment.com/home/product/55099337/26901-ps105-and-ps65-are-the-next-generation-of-vmcs', true, ['controller dialect (Makino Pro6 — ISO G-code)']],
+  ['Makino', 'PS95', [inch(36.2), inch(20), inch(18.1)], ['CAT40, 14,000 rpm, 33.5 hp'], 'fanuc', [100, 14000], 'https://mmsonline.com/products/vmcs-increase-productivity-quality', false, ['controller dialect (Makino Pro6 — ISO G-code)']],
+  ...([['C 12', [350, 440, 330]], ['C 22', [450, 600, 330]], ['C 32', [650, 650, 500]], ['C 42', [800, 800, 550]], ['C 52', [1000, 1100, 750]], ['C 62', [1200, 1300, 900]], ['C 250', [600, 550, 450]], ['C 650', [1050, 900, 600]]] as [string, [number, number, number]][])
+    .map(([m, t]): M => ['Hermle', m, t, ['5-axis machining centre (CNC Studio cuts 3-axis)', 'Heidenhain TNC or Siemens 840D'], 'fanuc', [100, 15000], 'https://hermle.de/en/machining-centres-automation/models/overview', true, ['controller dialect (Heidenhain TNC / Siemens — use ISO mode)', 'spindle option']]),
+  ['Kitamura', 'Mycenter-3XiF', [762, 455, 460], ['CAT40, 20,000 rpm', 'Fanuc 16i-MB'], 'fanuc', [100, 20000], 'https://www.asset-trade.de/en/print/pdf/node/1762', false],
+  ['Kitamura', 'Mycenter-2XD', [inch(23.6), inch(20.1), inch(20.1)], ['Spark changer, CAT40'], 'fanuc', null, 'https://surplusrecord.com/machinery-equipment/vertical-cnc-machining-centers/kitamura'],
+  ['Kitamura', 'Mycenter-4XD', [inch(43), inch(24), inch(24)], ['50 × 25.2 in table'], 'fanuc', null, 'https://fabricatingandmetalworking.com/tag/ai-contour-control/'],
+  ['Precision Matthews', 'PM-728VT (CNC kit)', [inch(19), inch(10), inch(16)], ['R8, 1 hp, 75–4,000 rpm', 'Ball-screw kit + Centroid Acorn'], 'centroid', [75, 4000], 'https://eauclaire.craigslist.org/tls/d/altoona-pm-728vt-ultra-precision-bench/7895446496.html'],
+  ['Sherline', '5400 CNC', [213, 127, 159], ['12 in deluxe tabletop mill', 'LinuxCNC package'], 'linuxcnc', null, 'https://www.slideshare.net/slideshow/sherline-model-5400-milling-machine/54254571'],
 ]
 const mill = ([brand, model, t, specs, ctl, rpm, source, current, extra]: M): CatalogModel => {
   const c = CTL[ctl]
@@ -243,6 +268,12 @@ const PLASMA_ROWS: P[] = [
   ['Koike Aronson', 'Plate Pro Extreme 8×20', ft(8), ft(20), null, ['Up to 260 A HyDefinition', 'Hypertherm EDGE control'], 'Hypertherm EDGE', 'https://www.surplusrecord.com/listing/koike-plate-pro-extreme-cnc-plasma-cutting-table-8-x-12-water-table-hypertherm-edge-preo-control-hypertherm-hpr260xd-hydefinition-plasma-power-source-floor-mounted-power-track-2016-1042605/'],
   ['MultiCam', '3000 Series Plasma 5×10', inch(120), inch(60), inch(6), ['HyDefinition-ready', 'Rack & pinion'], 'MultiCam control', 'https://www.machinetools.com/en/for-sale/703728-multicam-3000-series-routers/spec_sheet'],
   ['PlasmaCAM', 'DHC (5×5)', ft(5), ft(5), null, ['Design-to-cut software'], 'PlasmaCAM software', 'https://surplusrecord.com/listing/plasma-cam-dhc-cnc-plasma-cutting-table-5-x-5-w-controller-1093925/'],
+  ['ESAB', 'Avenger 8×20', ft(8), ft(20), null, ['Industrial plasma table'], 'ESAB Vision control', 'https://www.machinetools.com/en/for-sale/768563-baileigh-industrial-pt-44ah-w-plasma-cutters'],
+  ['Machitech', 'Gold-Cut 8×20', ft(8), ft(20), null, ['Hypertherm XPR300, 4 in plate capacity'], 'Hypertherm EDGE Connect', 'https://surplusrecord.com/listing/machitech-cnc-plasma-cutting-system-8-x-20-hypertherm-xpr300-300-amp-3-cut-capacity-hypertherm-edge-connect-cnc-594-hours-2024-1097904/'],
+  ['Victory CNC', '8×20 XPR', ft(8), ft(20), null, ['Hypertherm XPR, VWI torch'], 'Hypertherm EDGE', 'https://surplusrecord.com/listing/8-x-10-messer-metalmaster-2-0-plasma-table-hypertherm-hpr-260xd-2017-1040531/'],
+  ['Arc Industries', 'Arc Cut Pro 20', ft(6), ft(20), null, ['Hypertherm XPR 300, water table', '1,000 IPM positioning'], 'Hypertherm EDGE', 'https://surplusrecord.com/listing/arc-specialties-industries-arc-cut-pro-20-cnc-plasma-table-with-hypertherm-xpr300-6-x-20-water-table-1089766/'],
+  ['Koike Aronson', 'Plate Pro Extreme 8×12', ft(8), ft(12), null, ['Water table, HyDefinition'], 'Hypertherm EDGE Pro', 'https://www.surplusrecord.com/listing/koike-plate-pro-extreme-cnc-plasma-cutting-table-8-x-12-water-table-hypertherm-edge-preo-control-hypertherm-hpr260xd-hydefinition-plasma-power-source-floor-mounted-power-track-2016-1042605/'],
+  ['Messer', 'MetalMaster 2.0 8×10', ft(8), ft(10), null, ['HyDefinition HPR260XD'], 'Messer Global Control', 'https://surplusrecord.com/listing/8-x-10-messer-metalmaster-2-0-plasma-table-hypertherm-hpr-260xd-2017-1040531/'],
 ]
 const plasma = ([brand, model, x, y, z, specs, controller, source, check]: P): CatalogModel => {
   const ch = [...(z === null ? ['Z travel'] : []), 'controller dialect', ...(check ?? [])]
@@ -308,6 +339,13 @@ const LASER_ROWS: L[] = [
   ['TRUMPF', 'TruLaser 1040 fiber', 4000, 2000, null, { source: 'fiber', power_w: 6000 }, null, ['Industrial fiber sheet cutter', 'Bed 4 × 2 m'], 'TRUMPF TruTops Boost', 'https://www.trumpf.com/en_GB/products/machines-systems/2d-laser-cutting-machines/trulaser-1030-fiber-1040-fiber-1060-fiber/', ['laser power of your configuration', 'work area']],
   ['TRUMPF', 'TruLaser 1060 fiber', 6000, 2000, null, { source: 'fiber', power_w: 6000 }, null, ['Industrial fiber sheet cutter', 'Bed 6 × 2 m'], 'TRUMPF TruTops Boost', 'https://www.trumpf.com/en_GB/products/machines-systems/2d-laser-cutting-machines/trulaser-1030-fiber-1040-fiber-1060-fiber/', ['laser power of your configuration', 'work area']],
   ['Bystronic', 'ByStar Fiber 3015', 3000, 1500, null, { source: 'fiber', power_w: 10000 }, null, ['Industrial fiber sheet cutter (3–15 kW)', 'Bed 3 × 1.5 m'], 'Bystronic BySoft', 'https://www.machineseeker.com/Haendler/52688/maschinenportal24-heilbronn', ['laser power of your configuration']],
+  ['Thunder Laser', 'Aurora Lite', 150, 150, null, { source: 'fiber', power_w: 50, galvo: true }, 7000, ['50 W fiber marker, galvo'], 'EzCad3 or LightBurn (galvo)', 'https://old.thunderlaser.com/?p=39'],
+  ['Thunder Laser', 'Nova Plus 24', 559, 381, 110, { source: 'co2', power_w: 60 }, 2000, ['30–60 W RF CO2'], 'LightBurn or LaserMaker', 'https://old.thunderlaser.com/products', ['laser power of your configuration', 'work area (smallest Nova Plus)']],
+  ['Thunder Laser', 'Nova Plus 32', 813, 508, 185, { source: 'co2', power_w: 60 }, 2000, ['30–60 W RF CO2'], 'LightBurn or LaserMaker', 'https://old.thunderlaser.com/products', ['laser power of your configuration', 'work area (largest Nova Plus)']],
+  ['Thunder Laser', 'Bolt (700×500)', 700, 500, 230, { source: 'co2', power_w: 100 }, 3000, ['50–120 W CO2 or 60/100 W fiber'], 'LightBurn or LaserMaker', 'https://old.thunderlaser.com/products', ['laser source and power of your configuration']],
+  ['Thunder Laser', 'Bolt (1300×900)', 1300, 900, 230, { source: 'co2', power_w: 120 }, 3000, ['50–120 W CO2 or 60/100 W fiber'], 'LightBurn or LaserMaker', 'https://old.thunderlaser.com/products', ['laser source and power of your configuration']],
+  ['LaserPecker', 'LP4', 160, 120, null, { source: 'diode', power_w: 10, galvo: true }, 4000, ['10 W blue + 2 W IR, portable galvo', '160 × 300 mm with slide extension'], 'LaserPecker Design Space or LightBurn', 'https://www.laserpecker.net/products/laserpecker-4'],
+  ['LaserPecker', 'LP5', 160, 120, null, { source: 'fiber', power_w: 20, galvo: true }, null, ['20 W fiber + 20 W blue, portable galvo'], 'LaserPecker Design Space or LightBurn', 'https://eu.laserpecker.net/pages/laserpecker-beginner-guide', ['work area']],
 ]
 const laser = ([brand, model, x, y, z, l, speed, specs, app, source, check]: L): CatalogModel => {
   const base = machinePreset('laser').laser!
@@ -365,6 +403,21 @@ const PRINTER_ROWS: PR[] = [
   ['HP', 'Jet Fusion 5200', [380, 284, 380], ['Multi Jet Fusion nylon (powder)'], 'powder', {}, 'HP SmartStream', 'https://formlabs.com/compare/formlabs-fuse-x1-vs-hp-jet-fusion-5200-series/', ['build volume']],
   ['EOS', 'M 290', [250, 250, 325], ['Metal powder bed fusion (DMLS)'], 'powder', {}, 'EOSPRINT', 'https://www.3dmag.com/?p=10464', ['build volume']],
   ['EOS', 'P 396', [340, 340, 600], ['Polymer SLS (nylon)'], 'powder', {}, 'EOSPRINT', 'https://all3dp.com/1/all-the-new-professional-3d-printers-launched-in-2024/', ['build volume']],
+  ['Voron', '2.4 (250)', [250, 250, 250], ['Flying-gantry CoreXY kit, Klipper'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://voron3d-wiki.pages.dev/printers'],
+  ['Voron', '2.4 (300)', [300, 300, 300], ['Flying-gantry CoreXY kit, Klipper'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://www.matterhackers.com/store/l/voron-design-corexy-fdm-3d-printer/sk/MKASZJJ4'],
+  ['Voron', '2.4 (350)', [350, 350, 330], ['Flying-gantry CoreXY kit, Klipper', 'Advertised 350³, real Z ≈ 320–330 mm'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://forum.vorondesign.com/threads/is-300mm-the-cap-for-trident-ldo-kits-i-need-help-finding-ldo-350mm.2360/post-31202'],
+  ['Voron', 'Trident (250)', [250, 250, 250], ['Fixed-gantry CoreXY kit, Klipper'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://all3dp.com/2/voron-trident-vs-2-4-differences/'],
+  ['Voron', 'Trident (300)', [300, 300, 250], ['Fixed-gantry CoreXY kit, Klipper'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://all3dp.com/2/voron-trident-vs-2-4-differences/'],
+  ['Voron', 'Trident (350)', [350, 350, 250], ['Fixed-gantry CoreXY kit, Klipper'], 'klipper', { firmware: 'klipper', bed_max_c: 120 }, '', 'https://all3dp.com/2/voron-trident-vs-2-4-differences/?critical=1'],
+  ['Artillery', 'Sidewinder X4 Plus', [300, 300, 400], ['Bed slinger, Klipper, 300 °C hotend'], 'klipper', { firmware: 'klipper', hotend_max_c: 300 }, '', 'https://www.3djake.com/artillery/sidewinder-x4-plus'],
+  ['Creality', 'Ender-3 V3 KE', [220, 220, 240], ['Bed slinger, Creality OS (Klipper)'], 'file', { firmware: 'klipper', hotend_max_c: 300 }, 'Creality Print', 'https://www.matterhackers.com/store/l/creality3d-ender-3-v3-ke-3d-printer', ['network sending (may need root + Moonraker)']],
+  ['Creality', 'Ender-3 V3 Plus', [300, 300, 330], ['CoreXZ, Creality OS (Klipper)'], 'file', { firmware: 'klipper', hotend_max_c: 300, bed_max_c: 110 }, 'Creality Print', 'https://creality.com/compare/compare-ender-3-v3-series', ['network sending (may need root + Moonraker)']],
+  ['Creality', 'Ender-3 S1 Plus', [300, 300, 300], ['Sprite direct-drive, Marlin'], 'file', {}, 'any slicer (USB / SD card)', 'https://all3dp.com/1/creality-ender-3-s1-plus-review/', ['max temperatures']],
+  ['Creality', 'CR-10S Pro', [300, 300, 400], ['Bowden, Marlin, auto bed levelling'], 'file', { hotend_max_c: 260, direct_drive: false }, 'any slicer (USB / SD card)', 'https://www.icar.cnr.it/attrezzature/printer-3d/'],
+  ['Creality', 'Ender-7', [250, 250, 300], ['CoreXY, direct drive'], 'file', {}, 'any slicer (USB / SD card)', 'https://www.icar.cnr.it/attrezzature/printer-3d/', ['max temperatures']],
+  ['Creality', 'Ender-3 V2', [220, 220, 250], ['Bowden, Marlin'], 'file', { hotend_max_c: 260, direct_drive: false }, 'any slicer (USB / SD card)', 'https://www.creality.com/ru/products/creality-ender-3-v3', ['build volume', 'max temperatures']],
+  ['Phrozen', 'Sonic Mega 8K', [330, 185, 400], ['8K mono LCD, large format resin'], 'resin', {}, 'CHITUBOX or Lychee', 'https://top3dshop.com/3d-printers/build-volume-from-200-mm'],
+  ['Phrozen', 'Sonic 4K 2022', [135, 75, 200], ['4K mono LCD resin'], 'resin', {}, 'CHITUBOX or Lychee', 'https://top3dshop.com/3d-printers/build-volume-from-200-mm'],
 ]
 const printer = ([brand, model, t, specs, how, pr, app, source, check]: PR): CatalogModel => {
   const process = how === 'resin' ? 'resin' : how === 'powder' ? 'sls' : 'fdm'
