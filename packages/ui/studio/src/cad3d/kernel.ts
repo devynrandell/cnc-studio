@@ -1,6 +1,8 @@
 // Promise wrapper around the 3D kernel worker (created on first use).
 import type { BuildResult, Doc3D, ViewPaths } from "@cnc-studio/engine";
 
+export type Refs = Record<string, Doc3D>;
+
 let worker: Worker | null = null;
 let seq = 1;
 const waiting = new Map<number, { res: (v: any) => void; rej: (e: Error) => void }>();
@@ -29,7 +31,7 @@ export const kernel3d = {
   start: () => { w(); return state; },
   state: () => state,
   onState: (f: (s: string) => void) => { readyListeners.add(f); return () => { readyListeners.delete(f); }; },
-  build: (doc: Doc3D, quality: "draft" | "fine" = "draft") => call<BuildResult>({ op: "build", doc, quality }),
-  project: (doc: Doc3D, ids?: string[]) => call<ViewPaths[]>({ op: "project", doc, ids }),
-  export: (doc: Doc3D, format: "step" | "stl", ids?: string[]) => call<Uint8Array>({ op: "export", doc, format, ids }),
+  build: (doc: Doc3D, quality: "draft" | "fine" = "draft", refs: Refs = {}) => call<BuildResult>({ op: "build", doc, quality, refs }),
+  project: (doc: Doc3D, ids?: string[], refs: Refs = {}) => call<ViewPaths[]>({ op: "project", doc, ids, refs }),
+  export: (doc: Doc3D, format: "step" | "stl", ids?: string[], refs: Refs = {}) => call<Uint8Array>({ op: "export", doc, format, ids, refs }),
 };

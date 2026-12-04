@@ -11,6 +11,7 @@ export interface DrawingSettings {
   sheet: SheetSize; projection: 'third' | 'first'; views: ViewName[]; hidden: boolean; dimensions: boolean
   /** 'auto' or a ratio such as 0.5 (1:2) */ scale: 'auto' | number
   title: string; material: string; drawn_by: string; notes: string
+  /** print the parts list on the sheet */ bom?: boolean
 }
 export const DEFAULT_DRAWING: DrawingSettings = { sheet: 'A4', projection: 'third', views: ['front', 'top', 'right', 'iso'], hidden: true, dimensions: true, scale: 'auto', title: '', material: '', drawn_by: '', notes: '' }
 
@@ -106,7 +107,7 @@ const STD_SCALES = [10, 5, 4, 2, 1, 1 / 2, 1 / 2.5, 1 / 4, 1 / 5, 1 / 10, 1 / 20
 export const scaleLabel = (s: number) => (s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`)
 
 // ------------------------------------------------------------------------------------------------ layout
-export function composeSheet(paths: ViewPaths[], st: DrawingSettings, date = new Date()): Sheet {
+export function composeSheet(paths: ViewPaths[], st: DrawingSettings, date = new Date(), bom: import('./assembly').BomRow[] = []): Sheet {
   const [W, H] = SHEETS[st.sheet]
   const lines: SheetLine[] = [], texts: SheetText[] = []
   const m = 10, tbW = Math.min(170, W - 2 * m), tbH = 28, g = 22
@@ -115,7 +116,9 @@ export function composeSheet(paths: ViewPaths[], st: DrawingSettings, date = new
   const [fw, fh] = size('front'), [tw, th] = size('top'), [rw, rh] = size('right'), [iw, ih] = size('iso')
   const colA = Math.max(fw, tw), colB = Math.max(rw, iw), rowA = Math.max(fh, rh), rowB = Math.max(th, ih)
   const nCols = (colA > 0 ? 1 : 0) + (colB > 0 ? 1 : 0), nRows = (rowA > 0 ? 1 : 0) + (rowB > 0 ? 1 : 0)
-  const availW = W - 2 * m - (nCols + 1) * g, availH = H - 2 * m - tbH - 4 - (nRows + 1) * g
+  const bomRows = st.bom && bom.length ? Math.min(14, bom.length) : 0
+  const bomH = bomRows ? (bomRows + 1) * 5 + 4 : 0
+  const availW = W - 2 * m - (nCols + 1) * g, availH = H - 2 * m - tbH - 4 - bomH - (nRows + 1) * g
   const fit = Math.min(availW / Math.max(colA + colB, 1e-6), availH / Math.max(rowA + rowB, 1e-6))
   const s = st.scale === 'auto' ? (STD_SCALES.find(k => k <= fit) ?? STD_SCALES[STD_SCALES.length - 1]!) : st.scale
   // sheet border and title block
@@ -138,8 +141,24 @@ export function composeSheet(paths: ViewPaths[], st: DrawingSettings, date = new
   texts.push({ x: tx - 3, y: ty + 3, size: 2.5, text: `${st.projection === 'third' ? 'Third' : 'First'}-angle projection · ${st.sheet}`, anchor: 'end' })
   if (st.notes.trim()) st.notes.trim().split('\n').slice(0, 6).forEach((ln, i) => texts.push({ x: m + 4, y: m + 4 + (5 - i) * 4.2, size: 3, text: i === 0 ? `NOTES: ${ln}` : ln, anchor: 'start' }))
 
+  // parts list above the title block
+  if (bomRows) {
+    const rows = bom.slice(0, 14), rh = 5, cols = [12, Math.max(40, tbW - 12 - 12 - 46), 12, 46], x0 = W - m - cols.reduce((a, b) => a + b, 0)
+    const yTop = ty + tbH + 2 + (rows.length + 1) * rh
+    const all = [{ item: 'ITEM', name: 'PART', qty: 'QTY', size: 'SIZE (mm)' }, ...rows.map(r => ({ item: String(r.item), name: r.name.slice(0, 34), qty: String(r.qty), size: r.size.map(fmt).join(' x ') }))]
+    all.forEach((r, i) => {
+      const y = yTop - (i + 1) * rh
+      lines.push({ pts: [[x0, y], [W - m, y]], style: i === 0 ? 'border' : 'thin' })
+      let x = x0
+      ;[r.item, r.name, r.qty, r.size].forEach((t, j) => { texts.push({ x: x + 1.5, y: y + 1.4, size: 2.6, text: t, anchor: 'start', bold: i === 0 }); x += cols[j]! })
+    })
+    lines.push({ pts: [[x0, yTop], [W - m, yTop], [W - m, ty + tbH + 2], [x0, ty + tbH + 2]], closed: true, style: 'border' })
+    let x = x0; for (const c of cols.slice(0, -1)) { x += c; lines.push({ pts: [[x, yTop], [x, ty + tbH + 2]], style: 'thin' }) }
+    if (bom.length > rows.length) texts.push({ x: x0, y: yTop + 1.5, size: 2.4, text: `+ ${bom.length - rows.length} more parts — see the CSV`, anchor: 'start' })
+  }
+
   // view origins (lower-left of each view's box), third angle: top above front, right view to the right of front
-  const baseY = m + tbH + 4 + g
+  const baseY = m + tbH + 4 + bomH + g
   const colAx = m + g, colBx = colAx + colA * s + g
   const rowAy = baseY, rowBy = rowAy + rowA * s + g
   const first = st.projection === 'first'

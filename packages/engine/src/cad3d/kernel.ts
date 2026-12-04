@@ -2,7 +2,7 @@
 // The replicad module is passed in after its WebAssembly kernel has been loaded (see initKernel), so the 22 MB kernel only
 // loads when someone opens the 3D CAD tab.
 import type * as Replicad from 'replicad'
-import { Cad3DError, liveBodies, validateDoc, type Axis, type Doc3D, type EdgeRef, type FaceRef, type Feature, type Place, type Vec3 } from './doc'
+import { Cad3DError, liveBodies, validateDoc, type Axis, type Connector, type Doc3D, type EdgeRef, type FaceRef, type Feature, type Place, type Vec3 } from './doc'
 import { sketchChain, sketchProfiles, SketchError, type Loop, type Sketch } from './sketch'
 
 type R = typeof Replicad
@@ -25,7 +25,7 @@ function why(e: unknown, f: Feature): Cad3DError {
   if (e instanceof Cad3DError) return e
   if (e instanceof SketchError) return new Cad3DError(`'${f.name}': ${e.message}`)
   const m = e instanceof Error ? e.message : ''
-  const hint = f.type === 'boolean' || f.type === 'pocket' ? 'Check the bodies actually touch or overlap.' : f.type === 'import' ? 'The file may be damaged or not a solid.'
+  const hint = f.type === 'joint' ? 'Pick a flat face or a round edge on each part.' : f.type === 'boolean' || f.type === 'pocket' ? 'Check the bodies actually touch or overlap.' : f.type === 'import' ? 'The file may be damaged or not a solid.'
     : f.type === 'revolve' ? 'The outline must not cross the axis.'
     : f.type === 'shell' ? 'The wall may be as thick as (or thicker than) a rounded edge or a thin part — try a thinner wall, or shell before filleting.'
     : f.type === 'fillet' || f.type === 'chamfer' ? 'The size may be too big for the edges picked — try a smaller one.'
@@ -143,6 +143,64 @@ function orientZ(s: Shape, d: Vec3, at: Vec3): Shape {
   return out.translate(at)
 }
 
+// ------------------------------------------------------------------------------------------------ assemblies
+const sub3 = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+const mul3 = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k]
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const norm3 = (a: Vec3): Vec3 => { const L = Math.hypot(...a) || 1; return mul3(a, 1 / L) }
+/** Rotate point v about an axis through the origin (Rodrigues). */
+const rot3 = (v: Vec3, axis: Vec3, deg: number): Vec3 => {
+  const k = norm3(axis), t = (deg * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t)
+  return add3(add3(mul3(v, c), mul3(cross3(k, v), s)), mul3(k, dot3(k, v) * (1 - c)))
+}
+export interface Frame { o: Vec3; z: Vec3 }
+/** Where a connector is and which way it points: a flat face's centre and normal, a round edge's centre and axis,
+ *  or a straight edge's middle and direction. */
+function frameOf(sh: Shape, c: Connector, what: string): Frame {
+  if (c.n) { const f = findFaces(sh, [{ p: c.p, n: c.n }], what)[0]; const fi = faceInfo(f); return { o: fi.p, z: norm3(fi.n) } }
+  const e = findEdges(sh, [{ p: c.p }], what)[0]
+  const p0 = v3(e.pointAt(0)), p1 = v3(e.pointAt(1 / 3)), p2 = v3(e.pointAt(2 / 3))
+  const u = sub3(p1, p0), v = sub3(p2, p0), w = cross3(u, v), w2 = dot3(w, w)
+  if (w2 < 1e-12) return { o: v3(e.pointAt(0.5)), z: norm3(sub3(v3(e.pointAt(1)), p0)) }      // straight edge
+  const centre = add3(p0, mul3(add3(mul3(cross3(v, w), dot3(u, u)), mul3(cross3(w, u), dot3(v, v))), 1 / (2 * w2)))
+  // a circle's axis could point either way: point it away from the middle of the part, like a face's outward normal
+  const [lo, hi] = sh.boundingBox.bounds as [Vec3, Vec3]
+  let z = norm3(w)
+  if (dot3(z, sub3(centre, mul3(add3(lo, hi), 0.5))) < 0) z = mul3(z, -1)
+  return { o: centre, z }
+}
+/** Move the child so its connector meets the parent's: facing each other (or the same way if flipped), then slid
+ *  `offset` along the shared axis and turned `angle` about it. */
+function jointMove(child: Shape, C: Frame, P: Frame, f: { offset: number; angle: number; flip?: boolean }): Shape {
+  const zt = f.flip ? P.z : mul3(P.z, -1)
+  let s = child, oc = C.o
+  const d = Math.max(-1, Math.min(1, dot3(C.z, zt)))
+  if (d < 1 - 1e-9) {
+    let ax = cross3(C.z, zt)
+    if (Math.hypot(...ax) < 1e-9) ax = Math.abs(C.z[0]) < 0.9 ? cross3(C.z, [1, 0, 0]) : cross3(C.z, [0, 1, 0])
+    const deg = (Math.acos(d) * 180) / Math.PI
+    s = s.rotate(deg, [0, 0, 0], ax); oc = rot3(oc, ax, deg)
+  }
+  if (f.angle) { s = s.rotate(f.angle, [0, 0, 0], zt); oc = rot3(oc, zt, f.angle) }
+  return s.translate(sub3(add3(P.o, mul3(P.z, f.offset)), oc))
+}
+/** Exploded view: every visible body moved out from the middle of the assembly. */
+function explodeShapes(shapes: Map<string, Shape>, ids: string[], k: number) {
+  if (!(k > 0) || ids.length < 2) return
+  const box = (sh: Shape) => sh.boundingBox.bounds as [Vec3, Vec3]
+  let lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity]
+  for (const id of ids) { const [a, b] = box(shapes.get(id)); lo = lo.map((v, i) => Math.min(v, a[i]!)) as Vec3; hi = hi.map((v, i) => Math.max(v, b[i]!)) as Vec3 }
+  const mid = mul3(add3(lo, hi), 0.5), size = Math.hypot(...sub3(hi, lo))
+  ids.forEach((id, i) => {
+    const [a, b] = box(shapes.get(id))
+    let dir = sub3(mul3(add3(a, b), 0.5), mid)
+    if (Math.hypot(...dir) < size * 1e-3) dir = [Math.cos(i * 2.4), Math.sin(i * 2.4), 0.5]      // a part right in the middle
+    shapes.set(id, shapes.get(id).translate(mul3(norm3(dir), k * size * 0.6)))
+  })
+}
+
 /** Every sketch line in 3D (construction included), for drawing the sketch in the 3D view. */
 function sketchLines(sk: Sketch, b: PlaneBasis): { lines: Float32Array; construction: Float32Array } {
   const pts = new Map(sk.points.map(p => [p.id, p]))
@@ -204,7 +262,12 @@ export interface SketchWire { id: string; name: string; basis: PlaneBasis; lines
 export interface BuildResult { bodies: BodyMesh[]; sketches: SketchWire[]; errors: { id: string; message: string }[]; ms: number }
 
 /** Evaluate the feature list. A feature that fails is reported and skipped; the rest still builds. */
-export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Shape>; errors: { id: string; message: string }[] }> {
+/** Documents of the parts placed as components, by project id. */
+export type Refs = Record<string, Doc3D>
+const componentCache = new Map<string, Shape>()
+const hashStr = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) } return (h >>> 0).toString(36) + t.length }
+
+export async function buildShapes(doc: Doc3D, refs: Refs = {}, chain: string[] = []): Promise<{ shapes: Map<string, Shape>; errors: { id: string; message: string }[] }> {
   const R = kernel()
   validateDoc(doc)
   const shapes = new Map<string, Shape>()
@@ -214,6 +277,33 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
   for (const f of doc.features) {
     try {
       if (f.type === 'sketch') { sketches.set(f.id, f); continue }
+      if (f.type === 'component') {
+        const sub = refs[f.source]
+        if (!sub) throw new Cad3DError(`'${f.name}': the part '${f.source_name}' couldn't be loaded (deleted, or not shared with you).`)
+        if (chain.includes(f.source) || chain.length > 6) throw new Cad3DError(`'${f.name}': '${f.source_name}' contains this part, so it can't go inside it (a loop).`)
+        const key = `${f.source}:${hashStr(JSON.stringify(sub.features))}`
+        let whole = componentCache.get(key)
+        if (!whole) {
+          const built = await buildShapes({ ...sub, explode: 0 }, refs, [...chain, f.source])
+          if (built.errors.length) throw new Cad3DError(`'${f.name}': '${f.source_name}' has a problem — ${built.errors[0]!.message}`)
+          const subBy = new Map(sub.features.map(x => [x.id, x]))
+          const parts = liveBodies(sub).filter(id => !subBy.get(id)!.hidden).map(id => built.shapes.get(id)).filter(Boolean)
+          if (!parts.length) throw new Cad3DError(`'${f.name}': '${f.source_name}' is empty.`)
+          whole = parts.length === 1 ? parts[0] : R.makeCompound(parts)
+          componentCache.set(key, whole)
+          if (componentCache.size > 60) componentCache.delete(componentCache.keys().next().value!)
+        }
+        shapes.set(f.id, place(whole.clone(), f.place))
+        continue
+      }
+      if (f.type === 'joint') {
+        const parent = shapes.get(f.parent), child = shapes.get(f.child)
+        if (!parent || !child) throw new Cad3DError(`'${f.name}': one of its parts failed to build.`)
+        if (!f.pc || !f.cc) throw new Cad3DError(`'${f.name}': pick a face or round edge on each part (click them in the 3D view).`)
+        const P = frameOf(parent, f.pc, `'${f.name}' (first part)`), C = frameOf(child, f.cc, `'${f.name}' (second part)`)
+        shapes.set(f.child, jointMove(child, C, P, f))
+        continue
+      }
       if (f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve') {
         const skf = sketches.get(f.sketch)
         if (!skf) throw new Cad3DError(`'${f.name}': its sketch is missing.`)
@@ -343,11 +433,12 @@ export function sketchWires(doc: Doc3D) {
   })
 }
 
-export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft'): Promise<BuildResult> {
+export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft', refs: Refs = {}): Promise<BuildResult> {
   const t0 = Date.now()
   const R = kernel()
-  const { shapes, errors } = await buildShapes(doc)
+  const { shapes, errors } = await buildShapes(doc, refs)
   const byId = new Map(doc.features.map(f => [f.id, f]))
+  explodeShapes(shapes, liveBodies(doc).filter(id => shapes.has(id) && !byId.get(id)!.hidden), doc.explode ?? 0)
   const bodies: BodyMesh[] = []
   for (const id of liveBodies(doc)) {
     const s = shapes.get(id)
@@ -375,9 +466,9 @@ export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft'):
 }
 
 /** STEP or STL of the chosen bodies (all visible ones by default). */
-export async function exportDoc(doc: Doc3D, format: 'step' | 'stl', ids?: string[]): Promise<Uint8Array> {
+export async function exportDoc(doc: Doc3D, format: 'step' | 'stl', ids?: string[], refs: Refs = {}): Promise<Uint8Array> {
   const R = kernel()
-  const { shapes, errors } = await buildShapes(doc)
+  const { shapes, errors } = await buildShapes(doc, refs)
   if (errors.length) throw new Cad3DError(`Fix this first: ${errors[0]!.message}`)
   const byId = new Map(doc.features.map(f => [f.id, f]))
   const pick = (ids ?? liveBodies(doc).filter(id => !byId.get(id)!.hidden)).map(id => shapes.get(id)).filter(Boolean)
@@ -396,11 +487,12 @@ const CAMS: Record<'front' | 'top' | 'right' | 'iso', [Vec3, Vec3, Vec3]> = {
 }
 const flat = (p: any): string[] => (Array.isArray(p) ? p.flatMap(flat) : [p])
 /** Hidden-line projections of the visible bodies (or the chosen ones) for a technical drawing. */
-export async function projectDoc(doc: Doc3D, ids?: string[]): Promise<import('./drawing').ViewPaths[]> {
+export async function projectDoc(doc: Doc3D, ids?: string[], refs: Refs = {}): Promise<import('./drawing').ViewPaths[]> {
   const R: any = kernel()
-  const { shapes, errors } = await buildShapes(doc)
+  const { shapes, errors } = await buildShapes(doc, refs)
   if (errors.length) throw new Cad3DError(`Fix this first: ${errors[0]!.message}`)
   const byId = new Map(doc.features.map(f => [f.id, f]))
+  explodeShapes(shapes, liveBodies(doc).filter(id => shapes.has(id) && !byId.get(id)!.hidden), doc.explode ?? 0)
   const pick = (ids ?? liveBodies(doc).filter(id => !byId.get(id)!.hidden)).map(id => shapes.get(id)).filter(Boolean)
   if (!pick.length) throw new Cad3DError('There is nothing to draw.')
   const s = pick.length === 1 ? pick[0] : R.makeCompound(pick)

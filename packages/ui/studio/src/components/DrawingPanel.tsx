@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { composeSheet, DEFAULT_DRAWING, SHEETS, scaleLabel, sheetDxf, sheetPdf, sheetSvg, type Doc3D, type DrawingSettings, type SheetSize, type ViewName, type ViewPaths } from "@cnc-studio/engine";
-import { kernel3d } from "../cad3d/kernel";
+import { composeSheet, DEFAULT_DRAWING, SHEETS, scaleLabel, sheetDxf, sheetPdf, sheetSvg, type BomRow, type Doc3D, type DrawingSettings, type SheetSize, type ViewName, type ViewPaths } from "@cnc-studio/engine";
+import { kernel3d, type Refs } from "../cad3d/kernel";
 
 const SCALES: (number | "auto")[] = ["auto", 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50];
 const download = (data: BlobPart, name: string, type: string) => {
@@ -9,7 +9,7 @@ const download = (data: BlobPart, name: string, type: string) => {
 };
 
 /** Technical drawing of the part: hidden-line views on a sheet with dimensions and a title block (like FreeCAD TechDraw). */
-export function DrawingPanel({ doc, name, ids, onSettings, onClose }: { doc: Doc3D; name: string; ids?: string[]; onSettings: (s: DrawingSettings) => void; onClose: () => void }) {
+export function DrawingPanel({ doc, name, ids, onSettings, onClose, refs = {}, bom = [] }: { doc: Doc3D; name: string; ids?: string[]; onSettings: (s: DrawingSettings) => void; onClose: () => void; refs?: Refs; bom?: BomRow[] }) {
   const [st, setSt] = useState<DrawingSettings>({ ...DEFAULT_DRAWING, title: name, ...(doc.drawing ?? {}) });
   const [views, setViews] = useState<ViewPaths[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -18,11 +18,11 @@ export function DrawingPanel({ doc, name, ids, onSettings, onClose }: { doc: Doc
   useEffect(() => {
     let stale = false;
     setErr(null);
-    kernel3d.project({ ...doc, drawing: undefined }, idsKey ? idsKey.split(",") : undefined).then((v) => { if (!stale) setViews(v); }, (e) => { if (!stale) setErr((e as Error).message); });
+    kernel3d.project({ ...doc, drawing: undefined }, idsKey ? idsKey.split(",") : undefined, refs).then((v) => { if (!stale) setViews(v); }, (e) => { if (!stale) setErr((e as Error).message); });
     return () => { stale = true; };
-  }, [doc.features, idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [doc.features, doc.explode, idsKey, refs]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (p: Partial<DrawingSettings>) => { const n = { ...st, ...p }; setSt(n); onSettings(n); };
-  const sheet = useMemo(() => (views ? composeSheet(views, st) : null), [views, st]);
+  const sheet = useMemo(() => (views ? composeSheet(views, st, new Date(), bom) : null), [views, st, bom]);
   const svg = useMemo(() => (sheet ? sheetSvg(sheet) : ""), [sheet]);
   const file = (st.title || name || "drawing").replace(/[^\w-]+/g, "_");
   const toggleView = (v: ViewName) => set({ views: st.views.includes(v) ? st.views.filter((x) => x !== v) : [...st.views, v] });
@@ -48,6 +48,7 @@ export function DrawingPanel({ doc, name, ids, onSettings, onClose }: { doc: Doc
             <input type="checkbox" checked={st.views.includes(v)} onChange={() => toggleView(v)} />{v === "iso" ? "Isometric" : v[0]!.toUpperCase() + v.slice(1)}</label>)}
           <label className="small" style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 30 }}><input type="checkbox" checked={st.hidden} onChange={(e) => set({ hidden: e.target.checked })} />Hidden lines (dashed)</label>
           <label className="small" style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 30 }}><input type="checkbox" checked={st.dimensions} onChange={(e) => set({ dimensions: e.target.checked })} />Dimensions and hole sizes</label>
+          {bom.length > 1 && <label className="small" style={{ display: "flex", gap: 8, alignItems: "center", minHeight: 30 }}><input type="checkbox" checked={!!st.bom} onChange={(e) => set({ bom: e.target.checked })} />Parts list</label>}
           <h4>Title block</h4>
           <label className="field"><span>Title</span><input className="input" value={st.title} maxLength={60} onChange={(e) => set({ title: e.target.value })} /></label>
           <label className="field"><span>Material</span><input className="input" value={st.material} maxLength={40} onChange={(e) => set({ material: e.target.value })} /></label>

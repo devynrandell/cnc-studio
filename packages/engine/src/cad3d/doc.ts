@@ -18,6 +18,10 @@ export interface Basis { o: Vec3; x: Vec3; z: Vec3 }
 export interface EdgeRef { p: Vec3 }
 export interface FaceRef { p: Vec3; n: Vec3 }
 export type Axis = 'X' | 'Y' | 'Z'
+/** A picked flat face (point + normal) or round edge (point on it) used to place parts together. */
+export type Connector = { p: Vec3; n?: Vec3 }
+/** fixed: stays put; revolute: turns about the axis (hinge); slider: slides along it; cylindrical: both */
+export type JointKind = 'fixed' | 'revolute' | 'slider' | 'cylindrical'
 /** What a pad or revolve does: make a new body, join into an existing one, or cut from it. */
 export type BodyMode = 'new' | 'join' | 'cut'
 export type Feature =
@@ -33,6 +37,10 @@ export type Feature =
   | (Base & { type: 'mirror'; target: string; plane: 'XY' | 'XZ' | 'YZ'; offset: number })
   | (Base & { type: 'loft'; sketches: string[]; ruled?: boolean; mode: BodyMode; target?: string })
   | (Base & { type: 'sweep'; profile: string; path: string; mode: BodyMode; target?: string })
+  /** another 3D part (project) placed in this one; it updates when that part changes */
+  | (Base & { type: 'component'; source: string; source_name: string; place: Place })
+  /** puts `child` against `parent`: their picked connectors (flat face or round edge) meet face to face (or aligned if flipped), then offset along and turned about the shared axis */
+  | (Base & { type: 'joint'; kind: JointKind; parent: string; child: string; pc: Connector | null; cc: Connector | null; offset: number; angle: number; flip?: boolean })
   | (Base & { type: 'pad'; sketch: string; length: number; reversed?: boolean; symmetric?: boolean; mode: BodyMode; target?: string })
   | (Base & { type: 'pocket'; sketch: string; depth: number; through?: boolean; reversed?: boolean; target: string })
   | (Base & { type: 'revolve'; sketch: string; /** 'h' sketch X axis, 'v' sketch Y axis, or a construction line id */ axis: string; angle: number; mode: BodyMode; target?: string })
@@ -40,7 +48,7 @@ export type Feature =
   | (Base & { type: 'import'; format: 'step' | 'stl'; filename: string; /** the original file, base64 */ data: string; place: Place; scale?: number })
   | (Base & { type: 'boolean'; op: 'union' | 'cut' | 'intersect'; target: string; tools: string[] })
 
-export interface Doc3D { version: 1; units: 'mm'; features: Feature[]; /** technical drawing settings */ drawing?: import('./drawing').DrawingSettings }
+export interface Doc3D { version: 1; units: 'mm'; features: Feature[]; /** technical drawing settings */ drawing?: import('./drawing').DrawingSettings; /** exploded view, 0 (together) to 1 */ explode?: number }
 
 import { validateSketch, type Sketch } from './sketch'
 
@@ -63,7 +71,7 @@ const vec = (v: unknown, lo: number, hi: number, what: string) => {
 }
 
 /** Does this feature make a new body (rather than change one, or being a sketch)? */
-export const makesBody = (f: Feature) => f.type === 'primitive' || f.type === 'import' || ((f.type === 'pad' || f.type === 'revolve' || f.type === 'loft' || f.type === 'sweep') && f.mode === 'new')
+export const makesBody = (f: Feature) => f.type === 'primitive' || f.type === 'import' || f.type === 'component' || ((f.type === 'pad' || f.type === 'revolve' || f.type === 'loft' || f.type === 'sweep') && f.mode === 'new')
 const MODIFIERS = ['boolean', 'pocket', 'fillet', 'chamfer', 'shell', 'draft', 'hole', 'linear_pattern', 'polar_pattern', 'mirror'] as const
 /** The body a feature changes, if it changes one. */
 export const changesBody = (f: Feature): string | null => ((MODIFIERS as readonly string[]).includes(f.type) ? (f as { target: string }).target
@@ -93,6 +101,19 @@ export function validateDoc(doc: unknown): Doc3D {
     if (!f || typeof f.id !== 'string' || !/^[\w-]{1,40}$/.test(f.id) || seen.has(f.id)) throw new Cad3DError('Every feature needs its own id.')
     if (typeof f.name !== 'string' || f.name.length > 80) throw new Cad3DError('Feature names can be up to 80 characters.')
     seen.add(f.id)
+    if (f.type === 'component') {
+      if (typeof f.source !== 'string' || !/^[\w-]{1,64}$/.test(f.source)) throw new Cad3DError(`${f.name}: the part it uses is missing.`)
+      vec(f.place?.at, -1e5, 1e5, `${f.name}: position`); vec(f.place?.rot, -3600, 3600, `${f.name}: rotation`)
+      live.add(f.id)
+      continue
+    }
+    if (f.type === 'joint') {
+      if (!['fixed', 'revolute', 'slider', 'cylindrical'].includes(f.kind)) throw new Cad3DError(`${f.name}: unknown joint type.`)
+      if (!live.has(f.parent) || !live.has(f.child) || f.parent === f.child) throw new Cad3DError(`${f.name}: choose two different parts.`)
+      for (const c of [f.pc, f.cc]) if (c) { vec(c.p, -1e6, 1e6, `${f.name}: picked point`); if (c.n) vec(c.n, -1.001, 1.001, `${f.name}: picked direction`) }
+      num(f.offset, -1e5, 1e5, `${f.name}: offset`); num(f.angle, -3600, 3600, `${f.name}: angle`)
+      continue
+    }
     if (f.type === 'primitive' || f.type === 'import') {
       vec(f.place?.at, -1e5, 1e5, `${f.name}: position`); vec(f.place?.rot, -3600, 3600, `${f.name}: rotation`)
     }
@@ -187,6 +208,7 @@ export function validateDoc(doc: unknown): Doc3D {
       }
     } else throw new Cad3DError('Unknown feature type.')
   }
+  if (d.explode != null) num(d.explode, 0, 1, 'Explode')
   if (bytes > MAX_IMPORT_B64) throw new Cad3DError('The imported files are too big in total (over about 20 MB).')
   return d
 }
@@ -198,9 +220,12 @@ export function deleteFeature(doc: Doc3D, id: string): Doc3D {
   for (const f of doc.features) {
     if (gone.has(f.id)) continue
     const t = changesBody(f)
-    const uses = f.type === 'boolean' ? [f.target, ...f.tools] : [...sketchesUsed(f), ...(t ? [t] : [])]
+    const uses = f.type === 'boolean' ? [f.target, ...f.tools] : f.type === 'joint' ? [f.parent, f.child] : [...sketchesUsed(f), ...(t ? [t] : [])]
     if (uses.some(u => gone.has(u))) { gone.add(f.id); continue }
     features.push(f)
   }
   return { ...doc, features }
 }
+
+/** Other parts (projects) this document places as components. */
+export const componentSources = (doc: Doc3D): string[] => [...new Set(doc.features.filter(f => f.type === 'component').map(f => (f as { source: string }).source))]

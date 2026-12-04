@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PRIM_DEFAULT, PRIM_LABEL, changesBody, deleteFeature, emptyDoc, emptySketch, liveBodies, type BodyMesh, type Doc3D, type Feature, type Gcs, type Primitive, type Sketch, type SketchPlane, type SketchWire, type Vec3 } from "@cnc-studio/engine";
+import { PRIM_DEFAULT, PRIM_LABEL, billOfMaterials, bomCsv, changesBody, componentSources, deleteFeature, emptyDoc, emptySketch, liveBodies, type BodyMesh, type Doc3D, type Feature, type Gcs, type Primitive, type Sketch, type SketchPlane, type SketchWire, type Vec3 } from "@cnc-studio/engine";
 import { api } from "../api/client";
 import type { Project } from "../api/types";
 import { Cad3DView, type PickMode, type PickRef } from "../components/Cad3DView";
 import { SketchEditor } from "../components/SketchEditor";
 import { DrawingPanel } from "../components/DrawingPanel";
 import { sketchSolver } from "../cad3d/solver";
-import { kernel3d } from "../cad3d/kernel";
+import { kernel3d, type Refs } from "../cad3d/kernel";
 import { queuePrintFile } from "./PrintMake";
 import { useApp } from "../state";
 
@@ -21,8 +21,9 @@ const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2)).re
 const OP_LABEL = { union: "Join", cut: "Cut", intersect: "Keep overlap" } as const;
 const PLANE_LABEL: Record<SketchPlane, string> = { XY: "XY (top)", XZ: "XZ (front)", YZ: "YZ (side)", custom: "on a face" };
 const STD_PLANES: SketchPlane[] = ["XY", "XZ", "YZ"];
-const ICON: Record<Feature["type"], string> = { primitive: "■", import: "⇩", boolean: "⊕", sketch: "✎", pad: "▲", pocket: "▼", revolve: "↻", fillet: "◜", chamfer: "◸", shell: "□", draft: "⏢", hole: "◉", linear_pattern: "⋯", polar_pattern: "✲", mirror: "⇋", loft: "⌂", sweep: "〰" };
-const MOD_LABEL: Partial<Record<Feature["type"], string>> = { fillet: "Fillet", chamfer: "Chamfer", shell: "Shell", draft: "Draft", hole: "Hole", linear_pattern: "Linear pattern", polar_pattern: "Polar pattern", mirror: "Mirror", loft: "Loft", sweep: "Sweep" };
+const ICON: Record<Feature["type"], string> = { primitive: "■", import: "⇩", boolean: "⊕", sketch: "✎", pad: "▲", pocket: "▼", revolve: "↻", fillet: "◜", chamfer: "◸", shell: "□", draft: "⏢", hole: "◉", linear_pattern: "⋯", polar_pattern: "✲", mirror: "⇋", loft: "⌂", sweep: "〰", component: "⧉", joint: "⚭" };
+const MOD_LABEL: Partial<Record<Feature["type"], string>> = { fillet: "Fillet", chamfer: "Chamfer", shell: "Shell", draft: "Draft", hole: "Hole", linear_pattern: "Linear pattern", polar_pattern: "Polar pattern", mirror: "Mirror", loft: "Loft", sweep: "Sweep", joint: "Joint" };
+const JOINT_LABEL = { fixed: "Fixed", revolute: "Hinge (turns)", slider: "Slider (slides)", cylindrical: "Turns and slides" } as const;
 type SketchF = Extract<Feature, { type: "sketch" }>;
 
 /** Advanced: the full 3D CAD workspace (OpenCASCADE). Stage 1: solids, import, booleans, move/rotate, STEP/STL out, print. */
@@ -58,10 +59,10 @@ export function Cad3D() {
       </section>}
     </div>
   );
-  return <Workspace key={project.id} project={project} printer={(profile?.kind ?? "router") === "printer"} goMake={() => go("make")} />;
+  return <Workspace key={project.id} project={project} printer={(profile?.kind ?? "router") === "printer"} goMake={() => go("make")} onBack={() => setProjectId(null)} />;
 }
 
-function Workspace({ project, printer, goMake }: { project: Project; printer: boolean; goMake: () => void }) {
+function Workspace({ project, printer, goMake, onBack }: { project: Project; printer: boolean; goMake: () => void; onBack: () => void }) {
   const [doc, setDocRaw] = useState<Doc3D>(project.cad3d ?? emptyDoc());
   const [past, setPast] = useState<Doc3D[]>([]);
   const [future, setFuture] = useState<Doc3D[]>([]);
@@ -73,7 +74,12 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const [gcs, setGcs] = useState<Gcs | null>(null);
   const [plane, setPlane] = useState<SketchPlane>("XY");
   /** picking edges/faces for a feature (or a face to sketch on) in the 3D view */
-  const [pickFor, setPickFor] = useState<{ id: string; kind: "edge" | "face" } | null>(null);
+  const [pickFor, setPickFor] = useState<{ id: string; kind: "edge" | "face" | "any"; step?: "parent" | "child" } | null>(null);
+  /** documents of the parts placed in this one (and parts inside those) */
+  const [refs, setRefs] = useState<Refs>({});
+  const [parts, setParts] = useState<Project[]>([]);
+  const [insertId, setInsertId] = useState("");
+  const [showBom, setShowBom] = useState(false);
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
   const [kstate, setKstate] = useState(kernel3d.start());
   const [busy, setBusy] = useState(false);
@@ -86,6 +92,26 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const fileIn = useRef<HTMLInputElement>(null);
 
   useEffect(() => kernel3d.onState(setKstate), []);
+  useEffect(() => { api.projects().then((ps) => setParts(ps.filter((p) => p.object_type === "cad3d" && p.id !== project.id))).catch(() => undefined); }, [project.id]);
+  const sourcesKey = componentSources(doc).join(",");
+  useEffect(() => {
+    if (!sourcesKey) return;
+    let stale = false;
+    (async () => {
+      const got: Refs = {};
+      let want = sourcesKey.split(",");
+      for (let depth = 0; depth < 6 && want.length; depth++) {
+        const next: string[] = [];
+        for (const id of want) {
+          if (got[id] || id === project.id) continue;
+          try { const p = await api.project(id); if (p.cad3d) { got[id] = p.cad3d; next.push(...componentSources(p.cad3d)); } } catch { /* reported by the build */ }
+        }
+        want = next;
+      }
+      if (!stale) setRefs(got);
+    })();
+    return () => { stale = true; };
+  }, [sourcesKey, project.id]);
   const setDoc = useCallback((d: Doc3D) => { setPast((p) => [...p.slice(-49), doc]); setFuture([]); setDocRaw(d); setSaved("unsaved"); }, [doc]);
   const undo = () => { if (!past.length) return; setFuture((f) => [doc, ...f]); setDocRaw(past[past.length - 1]!); setPast(past.slice(0, -1)); setSaved("unsaved"); };
   const redo = () => { if (!future.length) return; setPast((p) => [...p, doc]); setDocRaw(future[0]!); setFuture(future.slice(1)); setSaved("unsaved"); };
@@ -98,14 +124,14 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
       try {
         // while picking for a feature, show the shape as it is just before that feature
         const idx = pickFor && pickFor.id !== FACE_SKETCH ? doc.features.findIndex((f) => f.id === pickFor.id) : -1;
-        const r = await kernel3d.build(idx >= 0 ? { ...doc, features: doc.features.slice(0, idx) } : doc);
+        const r = await kernel3d.build(idx >= 0 ? { ...doc, explode: 0, features: doc.features.slice(0, idx) } : doc, "draft", refs);
         if (stale) return;
         setBodies(r.bodies); setWires(r.sketches ?? []); setErrors(r.errors);
         if (firstBuild.current && r.bodies.length) { firstBuild.current = false; setFitKey((k) => k + 1); }
       } catch (e) { if (!stale) setErrors([{ id: "", message: (e as Error).message }]); }
     }, 120);
     return () => { stale = true; clearTimeout(t); };
-  }, [doc, kstate, pickFor]);
+  }, [doc, kstate, pickFor, refs]);
 
   // autosave
   useEffect(() => {
@@ -198,6 +224,11 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
     }
     const f = byId.get(pickFor.id);
     if (!f) { setPickFor(null); return; }
+    if (f.type === "joint") {
+      if (pickFor.step === "parent") { replace({ ...f, pc: ref }); setPickFor({ ...pickFor, step: "child" }); }
+      else { replace({ ...f, cc: ref }); setPickFor(null); }
+      return;
+    }
     const size = bodies.find((b) => b.id === bodyId)?.bbox ?? [0, 0, 0, 1, 1, 1];
     const tol = Math.max(0.02, Math.hypot(size[3] - size[0], size[4] - size[1], size[5] - size[2]) * 0.01);
     const toggle = <T extends { p: Vec3 }>(list: T[], r: T) => (list.some((q) => Math.hypot(q.p[0] - r.p[0], q.p[1] - r.p[1], q.p[2] - r.p[2]) < tol) ? list.filter((q) => Math.hypot(q.p[0] - r.p[0], q.p[1] - r.p[1], q.p[2] - r.p[2]) >= tol) : [...list, r]);
@@ -207,7 +238,24 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const pickFeature = pickFor && pickFor.id !== FACE_SKETCH ? byId.get(pickFor.id) : null;
   const pickMode: PickMode | null = !pickFor ? null : pickFor.id === FACE_SKETCH ? { kind: "face", bodyId: null, refs: [], onPick }
     : pickFeature && (pickFeature.type === "fillet" || pickFeature.type === "chamfer") ? { kind: "edge", bodyId: pickFeature.target, refs: pickFeature.edges, onPick }
-    : pickFeature && (pickFeature.type === "shell" || pickFeature.type === "draft") ? { kind: "face", bodyId: pickFeature.target, refs: pickFeature.faces, onPick } : null;
+    : pickFeature && (pickFeature.type === "shell" || pickFeature.type === "draft") ? { kind: "face", bodyId: pickFeature.target, refs: pickFeature.faces, onPick }
+    : pickFeature?.type === "joint" ? { kind: "any", bodyId: pickFor!.step === "child" ? pickFeature.child : pickFeature.parent, refs: [pickFor!.step === "child" ? pickFeature.cc : pickFeature.pc].filter(Boolean) as PickRef[], onPick } : null;
+  const insertPart = () => {
+    const src = parts.find((p) => p.id === insertId);
+    if (!src) { setMsg("Choose one of your 3D parts to insert."); return; }
+    const n = doc.features.filter((f) => f.type === "component" && f.source === src.id).length;
+    const f: Feature = { id: uid(), name: `${src.name}${n ? ` ${n + 1}` : ""}`.slice(0, 80), type: "component", source: src.id, source_name: src.name, place: { at: [n * 20, n * 20, 0], rot: [0, 0, 0] } };
+    setDoc({ ...doc, features: [...doc.features, f] }); setSel([f.id]); setMsg(null);
+    if (!bodies.length) setTimeout(() => setFitKey((x) => x + 1), 800);
+  };
+  const addJoint = () => {
+    const chosen = sel.filter((id) => live.includes(id));
+    const parent = chosen[0] ?? live[0], child = chosen[1] ?? live.find((id) => id !== parent);
+    if (!parent || !child) { setMsg("A joint needs two parts: select the one that stays put, then shift-click the one to move."); return; }
+    const f: Feature = { id: uid(), name: nameFor("joint"), type: "joint", kind: "fixed", parent, child, pc: null, cc: null, offset: 0, angle: 0 };
+    setDoc({ ...doc, features: [...doc.features, f] }); setSel([f.id]); setPickFor({ id: f.id, kind: "any", step: "parent" }); setMsg(null);
+  };
+  const bom = useMemo(() => billOfMaterials(doc, bodies, refs), [doc, bodies, refs]);
   const importFile = async (file: File) => {
     const ext = file.name.toLowerCase().split(".").pop();
     const format = ext === "step" || ext === "stp" ? "step" : ext === "stl" ? "stl" : null;
@@ -235,7 +283,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
     setBusy(true); setMsg(null);
     try {
       const ids = sel.filter((id) => live.includes(id));
-      const bytes = await kernel3d.export(doc, format, ids.length ? ids : undefined);
+      const bytes = await kernel3d.export(doc, format, ids.length ? ids : undefined, refs);
       download(bytes, `${name.replace(/[^\w-]+/g, "_") || "part"}.${format === "step" ? "step" : "stl"}`, format === "step" ? "application/step" : "model/stl");
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
@@ -243,7 +291,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
     setBusy(true); setMsg(null);
     try {
       const ids = sel.filter((id) => live.includes(id));
-      const bytes = await kernel3d.export(doc, "stl", ids.length ? ids : undefined);
+      const bytes = await kernel3d.export(doc, "stl", ids.length ? ids : undefined, refs);
       queuePrintFile(new File([bytes as Uint8Array<ArrayBuffer>], `${name.replace(/[^\w-]+/g, "_") || "part"}.stl`, { type: "model/stl" }));
       goMake();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
@@ -272,6 +320,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   return (
     <div className="cad3d">
       <div className="cad3d-top">
+        <button className="btn" onClick={onBack} title="Your 3D parts and assemblies">◂ All 3D parts</button>
         <input className="input cad3d-name" aria-label="Part name" value={name} onChange={(e) => { setName(e.target.value); setSaved("unsaved"); }} />
         <span className="dim small" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved changes"}</span>
         <div className="cad3d-tools" role="toolbar" aria-label="3D tools">
@@ -309,6 +358,16 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
             <button className="btn" disabled={!future.length} onClick={redo} aria-label="Redo">↷</button>
           </span>
           <span className="cad3d-group">
+            <select className="input" aria-label="Part to insert" value={insertId} onChange={(e) => setInsertId(e.target.value)} style={{ width: "auto", maxWidth: 180, minHeight: 36 }}>
+              <option value="">{parts.length ? "Your 3D parts…" : "No other 3D parts yet"}</option>
+              {parts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            <button className="btn" disabled={!insertId || kstate !== "ready"} onClick={insertPart} title="Place another of your 3D parts in this one (it updates when that part changes)">Insert part</button>
+            <button className="btn" disabled={live.length < 2} onClick={addJoint} title="Put one part against another (select the one that stays, then shift-click the one that moves)">Joint</button>
+            <label className="small" style={{ display: "flex", alignItems: "center", gap: 6 }} title="Exploded view">Explode
+              <input type="range" min={0} max={1} step={0.05} value={doc.explode ?? 0} disabled={live.length < 2} onChange={(e) => { setDocRaw({ ...doc, explode: Number(e.target.value) }); setSaved("unsaved"); }} /></label>
+            <button className={`btn${showBom ? " primary" : ""}`} disabled={!bodies.length} onClick={() => setShowBom(!showBom)}>Parts list</button>
+          </span>
+          <span className="cad3d-group">
             <button className="btn primary" disabled={!bodies.length || !!errors.length} onClick={() => { setEditing(null); setPickFor(null); setDrawing(true); }} title="Make a technical drawing (PDF, SVG, DXF)">Drawing</button>
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("step")}>Export STEP</button>
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("stl")}>Export STL</button>
@@ -317,7 +376,9 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
         </div>
       </div>
       {pickFor && <div className="cad3d-pickbar" role="status">
-        <b>{pickFor.id === FACE_SKETCH ? "Click a flat face to sketch on." : `Click ${pickFor.kind === "edge" ? "edges" : "faces"} of ${byId.get((pickFeature as any)?.target ?? "")?.name ?? "the body"} for ${pickFeature?.name}`}</b>
+        <b>{pickFor.id === FACE_SKETCH ? "Click a flat face to sketch on."
+          : pickFeature?.type === "joint" ? `${pickFor.step === "child" ? "Step 2" : "Step 1"}: click a flat face or a round edge on ${byId.get(pickFor.step === "child" ? pickFeature.child : pickFeature.parent)?.name ?? "the part"}${pickFor.step === "child" ? " (the part that moves)" : " (the part that stays)"}`
+          : `Click ${pickFor.kind === "edge" ? "edges" : "faces"} of ${byId.get((pickFeature as any)?.target ?? "")?.name ?? "the body"} for ${pickFeature?.name}`}</b>
         {pickFor.id !== FACE_SKETCH && <span className="dim small"> — click again to un-pick. The view shows the part just before this step.</span>}
         <button className="btn primary" onClick={() => setPickFor(null)}>Done</button>
       </div>}
@@ -349,7 +410,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
 
         <div className="cad3d-main">
           {drawing ? (
-            <DrawingPanel doc={doc} name={name} ids={sel.filter((id) => live.includes(id)).length ? sel.filter((id) => live.includes(id)) : undefined}
+            <DrawingPanel doc={doc} name={name} refs={refs} bom={bom} ids={sel.filter((id) => live.includes(id)).length ? sel.filter((id) => live.includes(id)) : undefined}
               onSettings={(d) => { setDocRaw({ ...doc, drawing: d }); setSaved("unsaved"); }} onClose={() => setDrawing(false)} />
           ) : editing && gcs && byId.get(editing)?.type === "sketch" ? (
             <SketchEditor key={editing} gcs={gcs} sketch={(byId.get(editing) as SketchF).sketch} title={`${byId.get(editing)!.name} — ${PLANE_LABEL[(byId.get(editing) as SketchF).plane]}`}
@@ -362,13 +423,23 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
             <button className="chip" onClick={() => setFitKey((k) => k + 1)}>Fit all</button>
             {selBodies.map((b) => <span key={b.id}><b>{b.name}</b>: {fmt(b.bbox[3] - b.bbox[0])} × {fmt(b.bbox[4] - b.bbox[1])} × {fmt(b.bbox[5] - b.bbox[2])} mm{b.volume_mm3 ? ` · ${fmt(b.volume_mm3 / 1000)} cm³` : ""}</span>)}
           </div>
+          {showBom && <div className="card" style={{ marginTop: 8 }} aria-label="Parts list">
+            <div className="row" style={{ gap: 8, justifyContent: "space-between" }}><h3 style={{ margin: 0 }}>Parts list</h3>
+              <button className="btn" onClick={() => download(new TextEncoder().encode(bomCsv(bom)), `${name.replace(/[^\w-]+/g, "_") || "parts"}_parts.csv`, "text/csv")}>Download CSV</button></div>
+            <div className="tablewrap"><table className="table"><thead><tr><th>#</th><th>Part</th><th>Qty</th><th>Size (mm)</th><th>Volume</th><th>Material</th></tr></thead><tbody>
+              {bom.map((r) => <tr key={r.item}><td>{r.item}</td><td>{r.name}</td><td className="mono">{r.qty}</td><td className="mono">{r.size.map(fmt).join(" × ")}</td><td className="mono">{fmt(r.volume_mm3 / 1000)} cm³</td><td>{r.material || "—"}</td></tr>)}
+            </tbody></table></div>
+            <p className="small dim">Copies of the same inserted part are counted together. Turn on "Parts list" in Drawing to print it on the sheet.</p>
+          </div>}
           </>}
         </div>
 
         <aside className="cad3d-props card" aria-label="Properties">
           <h3>Properties</h3>
           {!focus ? <p className="dim small">Select something to change it.</p> : <Props f={focus} onChange={replace} error={errOf(focus.id)} names={byId} live={live} onEditSketch={openSketch}
-            picking={pickFor?.id === focus.id} onPick={(on) => setPickFor(on && (focus.type === "fillet" || focus.type === "chamfer" || focus.type === "shell" || focus.type === "draft") ? { id: focus.id, kind: focus.type === "fillet" || focus.type === "chamfer" ? "edge" : "face" } : null)} />}
+            picking={pickFor?.id === focus.id} onPick={(on) => setPickFor(!on ? null : focus.type === "joint" ? { id: focus.id, kind: "any", step: "parent" }
+              : (focus.type === "fillet" || focus.type === "chamfer" || focus.type === "shell" || focus.type === "draft") ? { id: focus.id, kind: focus.type === "fillet" || focus.type === "chamfer" ? "edge" : "face" } : null)}
+            drivenBy={doc.features.find((x) => x.type === "joint" && x.child === focus.id)?.name} />}
         </aside>
       </div>
     </div>
@@ -386,7 +457,7 @@ function V3({ label, value, onChange, min, step = 1 }: { label: string; value: V
     <N key={a} label={a} value={value[i]!} min={min} step={step} onChange={(v) => { const n = [...value] as Vec3; n[i] = v; onChange(n); }} />))}</div></div>;
 }
 
-function Props({ f, onChange, error, names, live, onEditSketch, picking, onPick }: { f: Feature; onChange: (f: Feature) => void; error?: string; names: Map<string, Feature>; live: string[]; onEditSketch: (id: string) => void; picking: boolean; onPick: (on: boolean) => void }) {
+function Props({ f, onChange, error, names, live, onEditSketch, picking, onPick, drivenBy }: { f: Feature; onChange: (f: Feature) => void; error?: string; names: Map<string, Feature>; live: string[]; onEditSketch: (id: string) => void; picking: boolean; onPick: (on: boolean) => void; drivenBy?: string }) {
   const targetPick = (value: string | undefined, set: (t: string) => void, label: string) => (
     <label className="field"><span>{label}</span><select className="input" value={value ?? ""} onChange={(e) => set(e.target.value)}>
       <option value="" disabled>Choose a body</option>
@@ -503,7 +574,24 @@ function Props({ f, onChange, error, names, live, onEditSketch, picking, onPick 
           <option value="new">A new body</option><option value="join" disabled={!live.length}>Joined to a body</option><option value="cut" disabled={!live.length}>Cut from a body</option></select></label>
         {f.mode !== "new" && targetPick(f.target, (target) => onChange({ ...f, target }), f.mode === "cut" ? "Cut from" : "Join to")}
       </>}
-      {(f.type === "primitive" || f.type === "import") && <>
+      {f.type === "component" && <p className="small dim">A copy of your part <b>{f.source_name}</b>. Change that part and this updates.{drivenBy ? ` Placed by ${drivenBy}.` : ""}</p>}
+      {f.type === "joint" && <>
+        <label className="field"><span>Type</span><select className="input" value={f.kind} onChange={(e) => onChange({ ...f, kind: e.target.value as typeof f.kind })}>
+          {(Object.keys(JOINT_LABEL) as (keyof typeof JOINT_LABEL)[]).map((k) => <option key={k} value={k}>{JOINT_LABEL[k]}</option>)}</select></label>
+        <label className="field"><span>Stays put</span><select className="input" value={f.parent} onChange={(e) => onChange({ ...f, parent: e.target.value, pc: null })}>
+          {live.filter((id) => id !== f.child).map((id) => <option key={id} value={id}>{names.get(id)?.name}</option>)}</select></label>
+        <label className="field"><span>Moves</span><select className="input" value={f.child} onChange={(e) => onChange({ ...f, child: e.target.value, cc: null })}>
+          {live.filter((id) => id !== f.parent).map((id) => <option key={id} value={id}>{names.get(id)?.name}</option>)}</select></label>
+        <p className="small">{f.pc && f.cc ? "Both connectors picked." : f.pc ? "Pick a face or round edge on the part that moves." : "Pick a face or round edge on each part."}</p>
+        <button className={`btn${picking ? " primary" : ""}`} onClick={() => onPick(!picking)}>{picking ? "Stop picking" : "Pick connectors again"}</button>
+        <Check label="Flip (same way instead of face to face)" value={!!f.flip} set={(flip) => onChange({ ...f, flip })} />
+        {(f.kind === "slider" || f.kind === "cylindrical") && <label className="field"><span>Slide: {fmt(f.offset)} mm</span><input type="range" min={-100} max={100} step={0.5} value={f.offset} onChange={(e) => onChange({ ...f, offset: Number(e.target.value) })} /></label>}
+        {(f.kind === "revolute" || f.kind === "cylindrical") && <label className="field"><span>Turn: {fmt(f.angle)}°</span><input type="range" min={-180} max={180} step={1} value={f.angle} onChange={(e) => onChange({ ...f, angle: Number(e.target.value) })} /></label>}
+        <N label="Offset along the axis (mm)" value={f.offset} onChange={(offset) => onChange({ ...f, offset })} />
+        <N label="Angle about the axis (degrees)" value={f.angle} step={15} onChange={(angle) => onChange({ ...f, angle })} />
+        <p className="small dim">The picked face or round edge of each part meet; the axis is the face's normal or the circle's centre line.</p>
+      </>}
+      {(f.type === "primitive" || f.type === "import" || f.type === "component") && <>
         <V3 label="Position (mm)" value={f.place.at} onChange={(at) => onChange({ ...f, place: { ...f.place, at } })} />
         <V3 label="Rotation (degrees)" value={f.place.rot} step={15} onChange={(rot) => onChange({ ...f, place: { ...f.place, rot } })} />
         <label className="field"><span>Colour</span><input className="input" type="color" value={f.color ?? "#5ab0ff"} onChange={(e) => onChange({ ...f, color: e.target.value })} /></label>
