@@ -26,4 +26,7 @@ export class CncProject {
   public thumbnail: string | null = null
   @NotIndexed
   public reliefJson: string | null = null
+  /** a 3D CAD (Advanced) document: the feature list, imported files included */
+  @NotIndexed
+  public cad3dJson: string | null = null
 }

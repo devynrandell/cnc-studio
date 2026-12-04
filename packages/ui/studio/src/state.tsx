@@ -4,20 +4,20 @@ import type { CamResult, Health, MachineProfile, MachineStatus } from "./api/typ
 import { setBed } from "./bed";
 import { useMachine } from "./hooks/useMachine";
 
-export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools" | "settings" | "machines";
-const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools", "settings", "machines"];
+export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools" | "settings" | "machines" | "cad3d";
+const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools", "settings", "machines", "cad3d"];
 export const routeFromHash = (h: string): Route => {
   const r = h.replace(/^#\/?/, "").split("/")[0] as Route;
   return ROUTES.includes(r) ? r : "home";
 };
 
 /** How much of the app to show. Beginner: talk, templates, simple drawing. Intermediate: + CAD workspace, tool library,
- *  board scan. Advanced: + full CAM control, editable feature history, G-code viewer and console. Switchable any time. */
+ *  board scan. Advanced: + the full 3D CAD tab, full CAM control, editable feature history, G-code viewer and console. Switchable any time. */
 export type Level = "beginner" | "intermediate" | "advanced";
 export const LEVELS: { k: Level; label: string; short: string; blurb: string }[] = [
-  { k: "beginner", label: "Beginner", short: "BEG", blurb: "Talk, type or pick a template; simple drawing" },
+  { k: "beginner", label: "Beginner", short: "BEG", blurb: "The AI assistant: talk, type or pick a template; simple drawing" },
   { k: "intermediate", label: "Intermediate", short: "INT", blurb: "Adds the CAD workspace, tool library and board scan" },
-  { k: "advanced", label: "Advanced", short: "ADV", blurb: "Full control: toolpath setup, speeds and feeds, G-code" },
+  { k: "advanced", label: "Advanced", short: "ADV", blurb: "Everything: the full 3D CAD, toolpath setup, speeds and feeds, G-code" },
 ];
 const atLeast = (have: Level, need: Level) => LEVELS.findIndex((l) => l.k === have) >= LEVELS.findIndex((l) => l.k === need);
 

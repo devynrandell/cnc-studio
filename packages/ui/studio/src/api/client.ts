@@ -57,6 +57,8 @@ export const api = {
   projectFromTemplate: (key: string, params: Record<string, unknown> = {}) => call<Project>(() => studio().projectFromTemplate(key, params)),
   projects: (q?: string) => call<Project[]>(() => studio().projects(q)),
   project: (id: string) => call<Project>(() => studio().project(id)),
+  createCad3d: (name?: string) => call<Project>(() => studio().createCad3d(name)),
+  saveCad3d: (id: string, doc: import("@cnc-studio/engine").Doc3D, thumbnail?: string | null, name?: string) => call<{ id: string; updated: number }>(() => studio().saveCad3d(id, doc, thumbnail, name)),
   patchProject: (id: string, b: { name?: string; params?: Record<string, unknown> }) => call<Project>(() => studio().patchProject(id, b)),
   duplicateProject: (id: string) => call<Project>(() => studio().duplicateProject(id)),
   deleteProject: (id: string) => call<{ deleted: string }>(() => studio().deleteProject(id)),

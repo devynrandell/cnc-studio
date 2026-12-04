@@ -20,12 +20,12 @@ async function all<T>(page: (p: Pageable) => Promise<{ content: T[] | null | und
 function toProject(r: ProjectRec): CncProject {
   const e = new CncProject()
   Object.assign(e, { id: r.id, name: r.name, created: r.created, updated: r.updated, objectType: r.object_type, material: r.material, status: r.status,
-    specJson: J(r.spec), stateJson: J(r.state), paramsJson: J(r.params), conversationJson: J(r.conversation), thumbnail: r.thumbnail, reliefJson: J(r.relief) })
+    specJson: J(r.spec), stateJson: J(r.state), paramsJson: J(r.params), conversationJson: J(r.conversation), thumbnail: r.thumbnail, reliefJson: J(r.relief), cad3dJson: r.cad3d ? J(r.cad3d) : null })
   return e
 }
 function fromProject(e: CncProject): ProjectRec {
   return { id: e.id, name: e.name, created: e.created, updated: e.updated, object_type: e.objectType, material: e.material, status: e.status,
-    spec: P(e.specJson, null), state: P(e.stateJson, null), params: P(e.paramsJson, null), conversation: P(e.conversationJson, null), thumbnail: e.thumbnail ?? null, relief: P(e.reliefJson, null) }
+    spec: P(e.specJson, null), state: P(e.stateJson, null), params: P(e.paramsJson, null), conversation: P(e.conversationJson, null), thumbnail: e.thumbnail ?? null, relief: P(e.reliefJson, null), cad3d: P(e.cad3dJson ?? null, null) }
 }
 function toJob(r: JobRec): CncJob {
   const e = new CncJob()
@@ -46,7 +46,7 @@ export class KinoticStore implements StudioStore {
   private jobs = new CncJobRepository()
   private library = new CncLibraryRepository()
 
-  async listProjects() { return (await all<CncProject>(p => this.projects.findAll(p))).map(e => fromProject(light(e, ['reliefJson', 'stateJson']))) }
+  async listProjects() { return (await all<CncProject>(p => this.projects.findAll(p))).map(e => fromProject(light(e, ['reliefJson', 'stateJson', 'cad3dJson']))) }
   async getProject(id: string) { const e = await this.projects.findById(id); return e ? fromProject(e) : null }
   async putProject(p: ProjectRec) { await this.projects.save(toProject(p)) }
   async deleteProject(id: string) { await this.projects.deleteById(id) }

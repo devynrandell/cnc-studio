@@ -45,6 +45,7 @@ export interface Project {
   conversation?: { role: "user" | "assistant"; text: string }[] | null;
   files?: Record<string, string>;
   latest_job?: JobBrief | null;
+  cad3d?: import("@cnc-studio/engine").Doc3D;
 }
 
 export interface CheckResult { id: string; name: string; status: "pass" | "warn" | "fail"; detail: string; plain: string }

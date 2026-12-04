@@ -14,6 +14,7 @@ import {
   type MachineStatus, type SerialLike,
 } from '../machine'
 import { movesFromGcode, printToolpath } from '../printer'
+import { emptyDoc, validateDoc, type Doc3D } from '../cad3d/doc'
 import { sendToMoonraker } from '../machine/klipper'
 import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
@@ -31,6 +32,7 @@ export interface ProjectRec {
   id: string; name: string; created: number; updated: number; object_type: string | null; material: string | null; status: string
   spec: Spec | null; state: ConvState | null; params: { dims?: Dims; summary?: string; warnings?: string[] } | null
   conversation: { role: 'user' | 'assistant'; text: string }[] | null; thumbnail: string | null; relief: ReliefJSON | null
+  /** 3D CAD document (Advanced) */ cad3d?: Doc3D | null
 }
 export interface JobRec {
   id: string; project_id: string | null; created: number; kind: 'plan' | 'run'; status: string; ok: boolean | null; files: string[]; material: string | null
@@ -184,6 +186,7 @@ export class Studio {
 
   private async publicProject(p: ProjectRec, full = true) {
     const out: any = { id: p.id, name: p.name, created: p.created, updated: p.updated, object_type: p.object_type, material: p.material, status: p.status, thumbnail_url: p.thumbnail }
+    if (p.cad3d) { if (full) out.cad3d = p.cad3d; return out }
     if (full) {
       out.spec = p.spec ?? {}; out.params = p.params; out.conversation = p.conversation ?? []
       out.files = await this.projectFiles(p)
@@ -340,7 +343,7 @@ export class Studio {
       const src = await this.proj(id)
       const p = { ...structuredClone(src), ...this.newProject(`${src.name} (copy)`) }
       Object.assign(p, { object_type: src.object_type, material: src.material, spec: src.spec, params: src.params, conversation: src.conversation, state: src.state,
-        status: src.status === 'new' ? 'new' : 'designed', thumbnail: src.thumbnail, relief: src.relief })
+        status: src.cad3d ? 'cad3d' : src.status === 'new' ? 'new' : 'designed', thumbnail: src.thumbnail, relief: src.relief, cad3d: src.cad3d ? structuredClone(src.cad3d) : null })
       await this.put(p)
       return this.publicProject(p)
     })
@@ -399,6 +402,7 @@ export class Studio {
   cam(id: string, body: CamBody = {}, onProgress?: (f: number, what: string) => void) {
     return this.run(async () => {
       const p = await this.proj(id)
+      if (p.cad3d) throw new StudioError(409, "Toolpaths from 3D CAD parts come with 3D CAM (a later stage). For now you can 3D print them (the Print it button in 3D CAD) or export STEP/STL.")
       const state = p.state ?? newConvState()
       if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
       const kind = machineKind(this.lib.machine)
@@ -444,6 +448,26 @@ export class Studio {
       for (const pr of r.programs) res.programs.push({ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') })
       if (body.include_toolpath) res.toolpath = await this.toolpath(res.toolpath_url)
       return res
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- 3D CAD (Advanced)
+  createCad3d(name = 'New 3D part') {
+    return this.run(async () => {
+      const p = this.newProject(name.trim().slice(0, 120) || 'New 3D part')
+      Object.assign(p, { object_type: 'cad3d', status: 'cad3d', cad3d: emptyDoc() })
+      return this.publicProject(await this.put(p))
+    })
+  }
+  saveCad3d(id: string, doc: Doc3D, thumbnail?: string | null, name?: string) {
+    return this.run(async () => {
+      const p = await this.proj(id)
+      if (!p.cad3d) throw new StudioError(409, 'That project is not a 3D CAD part.')
+      try { p.cad3d = validateDoc(doc) } catch (e) { throw new StudioError(422, (e as Error).message) }
+      if (thumbnail && /^data:image\/(png|jpeg);base64,/.test(thumbnail) && thumbnail.length < 400_000) p.thumbnail = thumbnail
+      if (name?.trim()) p.name = name.trim().slice(0, 120)
+      await this.put(p)
+      return { id: p.id, updated: p.updated }
     })
   }
 

@@ -8,7 +8,7 @@ export function Projects() {
   const [items, setItems] = useState<Project[] | null>(null);
   const load = useCallback(() => api.projects().then(setItems).catch((e) => showError((e as Error).message)), [showError]);
   useEffect(() => { void load(); }, [load]);
-  const open = (p: Project) => { setProjectId(p.id); go("design"); };
+  const open = (p: Project) => { setProjectId(p.id); go(p.object_type === "cad3d" ? "cad3d" : "design"); };
   const act = async (f: () => Promise<unknown>) => { try { await f(); await load(); } catch (e) { showError((e as Error).message); } };
   return (
     <div>

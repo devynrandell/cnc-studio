@@ -25,6 +25,7 @@ export function Design() {
     try { setProject(await api.project(projectId)); } catch (e) { showError((e as Error).message); }
   }, [projectId, showError]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (project?.object_type === "cad3d") go("cad3d"); }, [project, go]);
 
   const ask = useCallback(async (message: string) => {
     if (!projectId || !message.trim() || busy) return;

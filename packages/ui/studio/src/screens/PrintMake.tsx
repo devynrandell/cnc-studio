@@ -13,13 +13,17 @@ type Quality = "draft" | "normal" | "fine";
 interface Opts { filament: string; quality: Quality; infill_pct: number; supports: boolean; adhesion: "skirt" | "brim" | "none"; walls: number; scale_pct: number; rotate_deg: number; unit: "mm" | "in";
   hotend_c: string; bed_c: string; speed_mm_s: string; layer_height_mm: string }
 const OPTS0: Opts = { filament: "pla", quality: "normal", infill_pct: 15, supports: false, adhesion: "skirt", walls: 2, scale_pct: 100, rotate_deg: 0, unit: "mm", hotend_c: "", bed_c: "", speed_mm_s: "", layer_height_mm: "" };
+/** A model handed over from another screen (the 3D CAD's Print button), picked up when this screen opens. */
+let pending: File | null = null;
+export const queuePrintFile = (f: File) => { pending = f; };
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
 export function PrintMake() {
   const { projectId, go, cam, setCam, can, profile } = useApp();
   const [project, setProject] = useState<Project | null>(null);
-  const [source, setSource] = useState<"project" | "file">(projectId ? "project" : "file");
-  const [file, setFile] = useState<File | null>(null);
+  const [handed] = useState<File | null>(() => { const f = pending; pending = null; return f; });
+  const [source, setSource] = useState<"project" | "file">(projectId && !handed ? "project" : "file");
+  const [file, setFile] = useState<File | null>(handed);
   const [o, setO] = useState<Opts>(OPTS0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -28,7 +32,7 @@ export function PrintMake() {
   const inp = useRef<HTMLInputElement>(null);
   const adv = can("advanced"), mid = can("intermediate");
 
-  useEffect(() => { if (projectId) api.project(projectId).then(setProject).catch(() => undefined); }, [projectId]);
+  useEffect(() => { if (projectId) api.project(projectId).then((p) => { setProject(p); if (p.object_type === "cad3d") setSource("file"); }).catch(() => undefined); }, [projectId]);
   const mine: CamResult | null = source === "project" ? (cam && cam.project_id === projectId && cam.printer ? cam : null) : fileRes;
   useEffect(() => { setTp(null); if (mine) api.toolpath(mine.toolpath_url).then(setTp).catch(() => undefined); }, [mine?.job_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -56,7 +60,7 @@ export function PrintMake() {
       <section className="card">
         <h2>1. What are you printing?</h2>
         <div className="seg" role="radiogroup" aria-label="What to print">
-          <button role="radio" aria-checked={source === "project"} className={source === "project" ? "on" : ""} disabled={!projectId} onClick={() => setSource("project")}>{project ? `This design: ${project.name}` : "A design (open one first)"}</button>
+          <button role="radio" aria-checked={source === "project"} className={source === "project" ? "on" : ""} disabled={!projectId || project?.object_type === "cad3d"} onClick={() => setSource("project")}>{project ? `This design: ${project.name}` : "A design (open one first)"}</button>
           <button role="radio" aria-checked={source === "file"} className={source === "file" ? "on" : ""} onClick={() => setSource("file")}>A model file (STL / OBJ)</button>
         </div>
         {source === "file" && <div className="row" style={{ gap: 10, marginTop: 10 }}>

@@ -270,3 +270,31 @@ button:not(.core-btn) { border-radius: 0; }
   .nav button { padding: 0 12px; }
 }
 @media (orientation: portrait), (max-width: 900px) { .nav button { font-size: 10px; letter-spacing: 0; } .nav button svg { width: 22px; height: 22px; } }
+
+/* ---------- 3D CAD (Advanced) ---------- */
+.cad3d { display: flex; flex-direction: column; gap: 8px; min-height: calc(100vh - 150px); }
+.cad3d-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cad3d-name { max-width: 260px; font-weight: 700; }
+.cad3d-tools { display: flex; flex-wrap: wrap; gap: 10px; width: 100%; }
+.cad3d-group { display: inline-flex; gap: 4px; padding-right: 10px; border-right: 1px solid var(--line, #22313f); }
+.cad3d-group:last-child { border-right: 0; }
+.cad3d-group .btn { padding: 6px 10px; min-height: 36px; font-size: 14px; }
+.cad3d-body { display: grid; grid-template-columns: 240px 1fr 260px; gap: 10px; flex: 1; min-height: 0; }
+.cad3d-tree, .cad3d-props { padding: 10px; overflow: auto; max-height: calc(100vh - 220px); }
+.cad3d-tree h3, .cad3d-props h3 { margin: 0 0 8px; }
+.cad3d-tree ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cad3d-tree li { display: flex; align-items: center; gap: 4px; }
+.cad3d-tree li.on .cad3d-node { background: rgba(90, 176, 255, .18); color: #cfe9ff; }
+.cad3d-tree li.used .cad3d-node { opacity: .55; }
+.cad3d-tree li.bad .cad3d-node { color: var(--warn, #f0a04b); }
+.cad3d-node { flex: 1; text-align: left; background: none; border: 0; color: inherit; padding: 6px 6px; font: inherit; font-size: 14px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cad3d-node:hover { background: rgba(255, 255, 255, .05); }
+.cad3d-main { display: flex; flex-direction: column; min-width: 0; }
+.cad3d-view { position: relative; flex: 1; min-height: 420px; border: 1px solid var(--line, #22313f); }
+.cad3d-canvas { position: absolute; inset: 0; }
+.cad3d-canvas canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
+.cad3d-views { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.cad3d-v3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.cad3d-v3 .field span { font-size: 12px; }
+.cad3d-propform { display: grid; gap: 6px; }
+@media (max-width: 1100px) { .cad3d-body { grid-template-columns: 1fr; } .cad3d-tree, .cad3d-props { max-height: none; } .cad3d-view { min-height: 360px; } }

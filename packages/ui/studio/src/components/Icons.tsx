@@ -18,3 +18,4 @@ export const IconBack = (p: P) => <S {...p}><path d="M15 5l-7 7 7 7" /></S>;
 export const Logo = ({ size = 30 }: P) => (
   <svg width={size} height={size} viewBox="0 0 30 30" aria-hidden="true"><polygon points="15,2 27,9 27,21 15,28 3,21 3,9" fill="none" stroke="#3fe0ff" strokeWidth="1.6" /><circle cx="15" cy="15" r="4" fill="#3fe0ff" /></svg>
 );
+export const IconCad3D = (p: P) => <S {...p}><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /><circle cx="12" cy="12" r="1.5" /></S>;

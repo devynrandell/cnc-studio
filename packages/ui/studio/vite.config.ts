@@ -36,7 +36,12 @@ export default defineConfig({
           { src: 'icons/icon.svg', sizes: 'any', type: 'image/svg+xml' },
         ],
       },
-      workbox: { maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, navigateFallbackDenylist: [/^\/api\//] },
+      workbox: {
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024, navigateFallbackDenylist: [/^\/api\//],
+        // the 3D CAD kernel (22 MB) is only fetched by people who open the Advanced 3D CAD tab, then kept for next time
+        globIgnores: ['**/*.wasm'],
+        runtimeCaching: [{ urlPattern: /\.wasm$/, handler: 'CacheFirst', options: { cacheName: 'cad-kernel', expiration: { maxEntries: 2 } } }],
+      },
     }),
   ],
   resolve: {
