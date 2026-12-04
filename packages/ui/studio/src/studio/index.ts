@@ -24,3 +24,5 @@ export function studio(): Studio {
   return current
 }
 export function stopStudio() { void current?.machineDisconnect(); current = null }
+/** For local previews and tests only: use a given Studio (e.g. with in-memory storage). */
+export function useStudioForPreview(s: Studio) { current = s }

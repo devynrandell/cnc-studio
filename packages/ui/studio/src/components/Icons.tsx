@@ -9,6 +9,7 @@ export const IconMake = (p: P) => <S {...p}><path d="M4 18c3-6 5-10 8-10s3 6 8 0
 export const IconMachine = (p: P) => <S {...p}><rect x="3" y="4" width="18" height="12" /><path d="M12 4v6M9 10h6M7 20h10M12 16v4" /></S>;
 export const IconTools = (p: P) => <S {...p}><path d="M10 3h4v5h-4z" /><path d="M10 8h4v8l-2 5-2-5z" /><path d="M10 11l4 2M10 14l4 2" /></S>;
 export const IconProjects = (p: P) => <S {...p}><path d="M3 6h7l2 2h9v11H3z" /><path d="M3 10h18" /></S>;
+export const IconSettings = (p: P) => <S {...p}><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></S>;
 export const IconMic = (p: P) => <S {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></S>;
 export const IconDraw = (p: P) => <S {...p}><path d="M4 20l4-1 11-11-3-3L5 16z" /><path d="M14 6l3 3" /></S>;
 export const IconPhoto = (p: P) => <S {...p}><rect x="3" y="7" width="18" height="13" /><circle cx="12" cy="13.5" r="3.5" /><path d="M8 7l2-3h4l2 3" /></S>;

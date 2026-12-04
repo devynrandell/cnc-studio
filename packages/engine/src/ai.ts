@@ -2,7 +2,7 @@
 // state, and every part it makes goes through the same compile, validation and safety checks as one drawn by hand.
 import type { SpecTurn } from './assistant'
 import type { CadModel } from './cad'
-import type { Spec } from './templates'
+import { MAX_PART_X, MAX_PART_Y, type Spec } from './templates'
 
 export const DEFAULT_AI_MODEL = 'claude-sonnet-5-5'
 const API = 'https://api.anthropic.com/v1/messages'
@@ -73,7 +73,7 @@ const CAD_TOOL = {
   },
 }
 
-const SYSTEM_CAD = `You design flat (2.5D) parts for a 3-axis CNC router by calling make_cad_model once. Units are millimetres; X is width, Y is length,
+const SYSTEM_CAD = () => `You design flat (2.5D) parts for a 3-axis CNC router by calling make_cad_model once. Units are millimetres; X is width, Y is length,
 Z up. Material is only ever removed from the top, so every feature is cut straight down from above.
 Features, applied in order:
 - extrude: shapes + height. The board outline. Start with at least one; all extrude shapes must touch to form one part. Use the board thickness as height.
@@ -83,7 +83,7 @@ Features, applied in order:
 - engrave: text (1–40 chars), x, y (centre), height (text height, > 2 mm), depth (0.1–20 mm).
 - pattern: target (a cut's id), nx, ny, dx, dy: repeats that cut in a grid. mirror: target (a cut's id), axis x or y: mirrors it across the part's centre.
 Shapes: rect {x,y centre, w, h, r corner radius}, circle {x, y, d}, polygon {x, y, d, sides 3–24}, poly {points [[x,y],...] 3–400}.
-Keep the part within 580 x 430 mm and no thicker than 50 mm. Holes and slots should be at least 3.2 mm wide so a bit fits.
+Keep the part within ${MAX_PART_X} x ${MAX_PART_Y} mm (the machine's work area) and no thicker than 50 mm. Holes and slots should be at least 3.2 mm wide so a bit fits.
 Centre the part on X=0, Y=0. Be practical: real sizes for real objects (a phone stand slot ~12 mm wide, a key hook hole 5 mm...).`
 
 export interface AiMessage { role: 'user' | 'assistant'; content: any }
@@ -148,7 +148,7 @@ export class ClaudeAI {
       msgs.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'prev', name: CAD_TOOL.name, input: previous }] })
       msgs.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'prev', is_error: true, content: 'That model was rejected:\n- ' + feedback.slice(-3).join('\n- ') + '\nFix it and call make_cad_model again.' }] })
     }
-    const content = await this.call(SYSTEM_CAD, msgs, CAD_TOOL)
+    const content = await this.call(SYSTEM_CAD(), msgs, CAD_TOOL)
     const use = content.find(b => b.type === 'tool_use' && b.name === CAD_TOOL.name)
     if (!use) throw new AiError("The AI didn't return a model.")
     const i = use.input ?? {}

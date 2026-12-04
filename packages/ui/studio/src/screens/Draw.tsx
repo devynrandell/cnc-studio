@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useApp } from "../state";
+import { bed } from "../bed";
 
-const BED_W = 610, BED_H = 460;                       // mm, the machine's work area
 type Pt = [number, number];                           // mm, Y up
 type Mode = "cutout" | "engrave" | "pocket";
 interface Cleaned { paths: { points: Pt[]; closed: boolean }[]; notes: string[] }
@@ -45,23 +45,23 @@ export function Draw() {
     const ctx = c.getContext("2d")!;
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const W = BED_W * scale, H = BED_H * scale;
+    const W = bed.w * scale, H = bed.h * scale;
     ctx.fillStyle = "#1c242d"; ctx.fillRect(0, 0, W, H);
     // grid: minor every 10 mm (or 1/4 in), major every 50 mm (or 1 in)
     const minor = units === "mm" ? 10 : 25.4 / 4, major = units === "mm" ? 50 : 25.4;
-    for (let x = 0; x <= BED_W + 0.01; x += minor) {
+    for (let x = 0; x <= bed.w + 0.01; x += minor) {
       const isMajor = Math.abs(x / major - Math.round(x / major)) < 0.001;
       ctx.strokeStyle = isMajor ? "#52606e" : "#2b3641"; ctx.lineWidth = isMajor ? 1.5 : 1;
       ctx.beginPath(); ctx.moveTo(x * scale, 0); ctx.lineTo(x * scale, H); ctx.stroke();
     }
-    for (let y = 0; y <= BED_H + 0.01; y += minor) {
+    for (let y = 0; y <= bed.h + 0.01; y += minor) {
       const isMajor = Math.abs(y / major - Math.round(y / major)) < 0.001;
       ctx.strokeStyle = isMajor ? "#52606e" : "#2b3641"; ctx.lineWidth = isMajor ? 1.5 : 1;
       ctx.beginPath(); ctx.moveTo(0, H - y * scale); ctx.lineTo(W, H - y * scale); ctx.stroke();
     }
     ctx.fillStyle = "#8fa0b0"; ctx.font = "13px system-ui";
-    for (let x = major * 2; x < BED_W; x += major * 2) ctx.fillText(units === "mm" ? `${Math.round(x)}` : `${Math.round(x / 25.4)}"`, x * scale + 3, H - 4);
-    for (let y = major * 2; y < BED_H; y += major * 2) ctx.fillText(units === "mm" ? `${Math.round(y)}` : `${Math.round(y / 25.4)}"`, 3, H - y * scale - 3);
+    for (let x = major * 2; x < bed.w; x += major * 2) ctx.fillText(units === "mm" ? `${Math.round(x)}` : `${Math.round(x / 25.4)}"`, x * scale + 3, H - 4);
+    for (let y = major * 2; y < bed.h; y += major * 2) ctx.fillText(units === "mm" ? `${Math.round(y)}` : `${Math.round(y / 25.4)}"`, 3, H - y * scale - 3);
     const path = (pts: Pt[], closed = false) => {
       if (pts.length === 0) return;
       ctx.beginPath(); ctx.moveTo(pts[0][0] * scale, H - pts[0][1] * scale);
@@ -84,12 +84,12 @@ export function Draw() {
   useEffect(() => {
     const el = wrap.current!, c = canvas.current!;
     const fit = () => {
-      const s = Math.min(el.clientWidth / BED_W, el.clientHeight / BED_H);
+      const s = Math.min(el.clientWidth / bed.w, el.clientHeight / bed.h);
       if (!(s > 0)) return;
       setScale(s);
       const dpr = window.devicePixelRatio || 1;
-      c.width = Math.round(BED_W * s * dpr); c.height = Math.round(BED_H * s * dpr);
-      c.style.width = `${BED_W * s}px`; c.style.height = `${BED_H * s}px`;
+      c.width = Math.round(bed.w * s * dpr); c.height = Math.round(bed.h * s * dpr);
+      c.style.width = `${bed.w * s}px`; c.style.height = `${bed.h * s}px`;
     };
     fit();
     const ro = new ResizeObserver(fit); ro.observe(el);
@@ -99,7 +99,7 @@ export function Draw() {
 
   const toMm = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
-    return [(e.clientX - r.left) / scale, BED_H - (e.clientY - r.top) / scale];
+    return [(e.clientX - r.left) / scale, bed.h - (e.clientY - r.top) / scale];
   };
   // palm safety: once a pen is seen, ignore touch; ignore big contact areas; only one pointer draws at a time
   const accept = (e: React.PointerEvent) => {
@@ -117,7 +117,7 @@ export function Draw() {
     if (e.pointerId !== activePointer.current || !live.current) return;
     const evs = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent as PointerEvent];
     const r = canvas.current!.getBoundingClientRect();
-    for (const ev of evs) live.current.push([(ev.clientX - r.left) / scale, BED_H - (ev.clientY - r.top) / scale]);
+    for (const ev of evs) live.current.push([(ev.clientX - r.left) / scale, bed.h - (ev.clientY - r.top) / scale]);
     draw();
   };
   const up = (e: React.PointerEvent) => {

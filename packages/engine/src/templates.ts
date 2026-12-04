@@ -64,7 +64,8 @@ export interface Template {
   build: (s: Spec) => Design
 }
 
-export const MAX_PART_X = 580, MAX_PART_Y = 430
+/** Largest part: the machine's work area minus the board margin on each side (follows the machine profile). */
+export let MAX_PART_X = 580, MAX_PART_Y = 430, BOARD_MARGIN_MM = 15
 let MAX_THROUGH_MM = 25.1
 export const maxThroughMm = () => MAX_THROUGH_MM
 
@@ -86,7 +87,7 @@ function checkCommon(s: Spec) {
 }
 function fitInEnvelope(w: number, l: number) {
   require(w <= MAX_PART_X && l <= MAX_PART_Y, `That is too big for the machine: the largest part is ${fx(MAX_PART_X, 0)} x ${fx(MAX_PART_Y, 0)} mm ` +
-    `(${fx(MAX_PART_X / MM, 1)} x ${fx(MAX_PART_Y / MM, 1)} in) including a 15 mm board margin.`)
+    `(${fx(MAX_PART_X / MM, 1)} x ${fx(MAX_PART_Y / MM, 1)} in) including a ${fx(BOARD_MARGIN_MM, 0)} mm board margin.`)
 }
 
 // ----------------------------------------------------------------------------- shape helpers
@@ -451,6 +452,18 @@ export function prepareSpec(spec: Spec, applyDefaults = true): Spec {
 export function buildDesign(spec: Spec): Design & { spec: Spec } {
   const s = prepareSpec(spec)
   return { ...getTemplate(s.object_type).build(s), spec: s }
+}
+
+/** Follow the machine's work area: the largest part and the templates' size sliders. */
+export function setMachineLimits(travel: [number, number, number] | number[], marginMm: number) {
+  BOARD_MARGIN_MM = marginMm
+  MAX_PART_X = Math.max(50, Math.round((travel[0]! - 2 * marginMm) * 10) / 10)
+  MAX_PART_Y = Math.max(50, Math.round((travel[1]! - 2 * marginMm) * 10) / 10)
+  for (const t of Object.values(TEMPLATES)) for (const pd of t.params) {
+    if (pd.name === 'width_mm') pd.max = MAX_PART_X
+    else if (pd.name === 'length_mm') pd.max = MAX_PART_Y
+    else if (pd.name === 'diameter_mm') pd.max = Math.min(400, MAX_PART_X, MAX_PART_Y)
+  }
 }
 
 /** The cut-out templates' thickness limits follow the longest bit in the rack. */

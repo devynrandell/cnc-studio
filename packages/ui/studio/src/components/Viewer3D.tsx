@@ -1,3 +1,4 @@
+import { bed as bedSize } from "../bed";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -8,7 +9,6 @@ export const MATERIAL_COLOR: Record<string, { color: number; opacity?: number }>
   acrylic: { color: 0x9fd8ff, opacity: 0.7 }, hdpe: { color: 0xeeeeee }, aluminium_6061: { color: 0xb9c1c9 },
 };
 
-const BED: [number, number] = [610, 460];
 
 export interface DimLabels { width: string; length: string; thickness: string }
 
@@ -37,7 +37,7 @@ export function Viewer3D({ stlUrl, material, dims, viewKey, draw, overlay, label
   /** Centre of the part in sketch coordinates; the built part is centred on the bed, so the overlay is shifted to match. */
   modelCentre?: [number, number];
 }) {
-  const bed = BED;
+  const bed: [number, number] = [bedSize.w, bedSize.h];
   const host = useRef<HTMLDivElement>(null);
   const lw = useRef<HTMLDivElement>(null);
   const ll = useRef<HTMLDivElement>(null);

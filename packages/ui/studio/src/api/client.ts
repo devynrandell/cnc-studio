@@ -89,6 +89,10 @@ export const api = {
   limits: () => call<LibraryLimits>(() => studio().limits()),
   feeds: (material: string, tool: string) => call<Feeds>(() => studio().feeds(material, tool)),
   machineProfile: () => call<MachineProfile>(() => studio().machineProfile()),
+  saveMachineProfile: (m: Partial<MachineProfile>) => call<MachineProfile>(() => studio().putMachineProfile(m as any)),
+  exportData: () => call<Record<string, unknown>>(() => studio().exportData()),
+  importData: (data: unknown) => call<{ projects: number; jobs: number }>(() => studio().importData(data)),
+  deleteAllData: () => call<{ projects: number; jobs: number }>(() => studio().deleteAllData()),
   toolpath: (url: string) => call<Toolpath>(() => studio().toolpath(url)),
   /** A job's G-code text, in GRBL form or converted for another controller. */
   gcode: (jobId: string, file: string, post = "grbl") => call<{ name: string; text: string }>(() => studio().gcode(jobId, file, post)),

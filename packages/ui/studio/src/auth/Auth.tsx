@@ -18,6 +18,13 @@ const plain = (e: unknown) => {
   return m || "Something went wrong. Try again.";
 };
 
+/** The signed-in person's details as Kinotic reports them. */
+export function accountInfo(): { id: string; email: string | null; name: string | null } {
+  const p = Kinotic.session.connectedInfo?.participant
+  const md = (p?.metadata ?? {}) as Record<string, string>
+  return { id: p?.id ?? '', email: md.email ?? md.Email ?? (p?.id?.includes('@') ? p.id : null), name: md.displayName ?? md.name ?? null }
+}
+
 export function signOut() {
   stopStudio();
   void Kinotic.session.logout().finally(() => { location.href = "/"; });

@@ -75,7 +75,11 @@ export interface Tool {
 }
 export interface LibraryLimits { max_through_mm: number; max_shank_mm: number; tools_in_rack: number; tools_total: number }
 export interface Feeds { rpm: number; feed: number; plunge: number; doc: number; stepover: number; chip_load_mm: number; note: string; source: string; formula: string }
-export interface MachineProfile { name: string; travel_mm: number[]; probe_plate_thickness_mm: number; max_feed_mm_min: number }
+export interface MachineProfile {
+  name: string; travel_mm: number[]; spindle_rpm: number[]; max_feed_mm_min: number; max_plunge_mm_min: number; rapid_mm_min: number; max_ramp_deg: number;
+  max_shank_mm: number; spoilboard_allowance_mm: number; stock_margin_mm: number; clearance_z: number; safe_z: number; spindle_wait_s: number; interlock: boolean;
+  probe_plate_thickness_mm: number; probe_seek_mm_min: number; work_origin_mm: number[];
+}
 export interface Toolpath {
   unit: string; stock: number[]; duration_s: number;
   programs: { file: string; tool: string; color: string; points: number[][]; kinds: number[]; times: number[]; duration_s: number }[];

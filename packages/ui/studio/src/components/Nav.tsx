@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useApp, type Level, type Route } from "../state";
-import { IconDesign, IconHome, IconMachine, IconMake, IconProjects, IconTools } from "./Icons";
+import { IconDesign, IconHome, IconMachine, IconMake, IconProjects, IconSettings, IconTools } from "./Icons";
 
 const ITEMS: { route: Route; label: string; icon: ReactNode; min?: Level }[] = [
   { route: "home", label: "Home", icon: <IconHome /> },
@@ -9,6 +9,7 @@ const ITEMS: { route: Route; label: string; icon: ReactNode; min?: Level }[] = [
   { route: "machine", label: "Machine", icon: <IconMachine /> },
   { route: "tools", label: "Tools", icon: <IconTools />, min: "intermediate" },
   { route: "projects", label: "Projects", icon: <IconProjects /> },
+  { route: "settings", label: "Settings", icon: <IconSettings /> },
 ];
 const GROUP: Partial<Record<Route, Route>> = { talk: "home", draw: "home", photo: "home" };
 

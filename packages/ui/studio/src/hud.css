@@ -251,3 +251,11 @@ progress, [role="progressbar"] { accent-color: var(--accent); }
 .ops-list li.off { opacity: 0.5; }
 .ops-list li.off .ops-name b { text-decoration: line-through; }
 .ops-name { display: flex; flex-direction: column; min-width: 0; }
+
+/* ---------- square buttons: plain boxes, no slanted or clipped corners ---------- */
+.btn, .btn.primary, .btn.big, .btn.danger, .btn.pause, .chip, .chip.soft, .level-switch, .toast, .tile, .quick, .recent, .seg, .seg button,
+.nav button, .nav button[aria-current="page"]::before, .mic, .check-row .ci { clip-path: none; border-radius: 0; }
+.nav button[aria-current="page"]::before { inset: 10px 4px; }
+button:not(.core-btn) { border-radius: 0; }
+.settings .level-switch { width: fit-content; }
+@media (orientation: portrait), (max-width: 900px) { .nav button { letter-spacing: 0.02em; font-size: 11px; } }

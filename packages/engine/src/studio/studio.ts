@@ -16,7 +16,7 @@ import {
 import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
 import { cleanupStrokes, cleanSvg } from '../sketch'
-import { TEMPLATES, newSpec, setMaxThrough, type Spec } from '../templates'
+import { MAX_PART_X, MAX_PART_Y, TEMPLATES, newSpec, setMachineLimits, setMaxThrough, type Spec } from '../templates'
 import { EngineError } from '../util'
 import { fmtDual } from '../units'
 import { COMPUTE, type CamBody, type ComputeApi, type DesignOut, type Dims, type ReliefJSON } from './compute'
@@ -142,8 +142,9 @@ export class Studio {
       return this.aiSettings()
     })
   }
-  private setLib(l: Library) { this.lib = l; this.agent = new Agent(l); setMaxThrough(l.maxThroughMm()); if (this.machine) this.machine.profile = l.machine }
-  private async saveLib() { setMaxThrough(this.lib.maxThroughMm()); await this.store.putLibrary(this.lib.toJSON()) }
+  private applyLimits() { setMaxThrough(this.lib.maxThroughMm()); setMachineLimits(this.lib.machine.travel_mm, this.lib.machine.stock_margin_mm) }
+  private setLib(l: Library) { this.lib = l; this.agent = new Agent(l); this.applyLimits(); if (this.machine) this.machine.profile = l.machine }
+  private async saveLib() { this.applyLimits(); await this.store.putLibrary(this.lib.toJSON()) }
   private libData() { return this.lib.toJSON() }
 
   /** Run a call, turning engine errors into StudioErrors. */
@@ -526,16 +527,77 @@ export class Studio {
   saveTool(t: Tool) { return this.run(async () => { const r = this.lib.upsertTool(t); await this.saveLib(); return r }) }
   deleteTool(key: string) { return this.run(async () => { this.lib.deleteTool(key); await this.saveLib(); return { deleted: key } }) }
   limits() {
-    return this.run(async () => ({ max_through_mm: this.lib.maxThroughMm(), max_shank_mm: this.lib.machine.max_shank_mm, tools_in_rack: this.lib.planningTools().size, tools_total: this.lib.tools.size }))
+    return this.run(async () => ({ max_through_mm: this.lib.maxThroughMm(), max_shank_mm: this.lib.machine.max_shank_mm, max_part_mm: [MAX_PART_X, MAX_PART_Y], travel_mm: this.lib.machine.travel_mm, tools_in_rack: this.lib.planningTools().size, tools_total: this.lib.tools.size }))
   }
   machineProfile() { return this.run(async () => this.lib.machine) }
-  putMachineProfile(m: MachineProfile) { return this.run(async () => { this.lib.setMachine(m); if (this.machine) this.machine.profile = m; await this.saveLib(); return m }) }
+  /** Change the machine profile (work area, speeds, touch plate…). Only the given fields change; each is range-checked. */
+  putMachineProfile(patch: Partial<MachineProfile>) {
+    return this.run(async () => {
+      if (this.runJobId) throw new StudioError(409, "A job is running. Change the machine settings when it's finished.")
+      const m: MachineProfile = { ...this.lib.machine, ...patch }
+      const bad: string[] = []
+      const range = (v: unknown, lo: number, hi: number, what: string) => { if (!(typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi)) bad.push(`${what} must be between ${lo} and ${hi}`) }
+      if (!Array.isArray(m.travel_mm) || m.travel_mm.length !== 3) bad.push('The work area needs X, Y and Z')
+      else { range(m.travel_mm[0], 100, 4000, 'Work area X (mm)'); range(m.travel_mm[1], 100, 4000, 'Work area Y (mm)'); range(m.travel_mm[2], 20, 400, 'Z travel (mm)') }
+      range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
+      range(m.max_feed_mm_min, 100, 60000, 'Top cutting speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
+      range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
+      range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')
+      if (!Array.isArray(m.spindle_rpm) || m.spindle_rpm.length !== 2 || !(m.spindle_rpm[0] > 0 && m.spindle_rpm[1] >= m.spindle_rpm[0] && m.spindle_rpm[1] <= 60000)) bad.push('Spindle speed needs a lowest and highest RPM (up to 60000)')
+      if (typeof m.name !== 'string' || !m.name.trim() || m.name.length > 60) bad.push('Give the machine a name (up to 60 characters)')
+      if (bad.length) throw new StudioError(422, bad.join('. ') + '.')
+      if (m.travel_mm[0] - 2 * m.stock_margin_mm < 50 || m.travel_mm[1] - 2 * m.stock_margin_mm < 50) throw new StudioError(422, 'That margin leaves no room for a part on this work area.')
+      this.lib.setMachine(m)
+      if (this.machine) this.machine.profile = m
+      await this.saveLib()
+      this.files.clear()
+      return m
+    })
+  }
   feeds(material: string, tool: string) {
     return this.run(async () => {
       const mat = this.lib.resolveMaterial(material)
       const t = this.lib.tools.get(tool)
       if (!t) throw new StudioError(404, 'Unknown tool.')
       return computeFeeds(mat, t, this.lib.machine)
+    })
+  }
+
+  // -------------------------------------------------------------------------------------------- your data
+  /** Everything in the account as one JSON backup (the AI key is left out). */
+  exportData() {
+    return this.run(async () => {
+      const projects = await Promise.all((await this.store.listProjects()).map(p => this.store.getProject(p.id)))
+      const jobs = await Promise.all((await this.store.listJobs()).map(j => this.store.getJob(j.id)))
+      return { app: 'cnc-studio', format: 1, exported: new Date().toISOString(), version: VERSION, library: this.lib.toJSON(), projects: projects.filter(Boolean), jobs: jobs.filter(Boolean) }
+    })
+  }
+  /** Restore a backup: its projects and jobs are added (same ids replace), its bit rack and machine replace yours. */
+  importData(data: any) {
+    return this.run(async () => {
+      if (!data || data.app !== 'cnc-studio' || !Array.isArray(data.projects) || !Array.isArray(data.jobs)) throw new StudioError(422, "That file isn't a CNC Studio backup.")
+      let np = 0, nj = 0
+      for (const p of data.projects) if (p && typeof p.id === 'string' && typeof p.name === 'string') { await this.store.putProject(p as ProjectRec); np++ }
+      for (const j of data.jobs) if (j && typeof j.id === 'string') { await this.store.putJob(j as JobRec); nj++ }
+      if (data.library && typeof data.library === 'object') { this.setLib(Library.fromJSON(data.library)); await this.saveLib() }
+      this.files.clear()
+      return { projects: np, jobs: nj }
+    })
+  }
+  /** Delete every project, job, the bit rack, machine profile and settings of this account. */
+  deleteAllData() {
+    return this.run(async () => {
+      if (this.runJobId) throw new StudioError(409, "A job is running. Stop it before deleting your data.")
+      const jobs = await this.store.listJobs(), projects = await this.store.listProjects()
+      for (const j of jobs) await this.store.deleteJob(j.id)
+      for (const p of projects) await this.store.deleteProject(p.id)
+      await this.store.putSettings({})
+      this.useAi(null)
+      this.setLib(new Library())
+      await this.saveLib()
+      for (const v of this.files.values()) Object.values(v.urls).forEach(u => this.urls.revoke(u))
+      this.files.clear()
+      return { projects: projects.length, jobs: jobs.length }
     })
   }
 

@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { CamResult, Health, MachineStatus } from "./api/types";
+import type { CamResult, Health, MachineProfile, MachineStatus } from "./api/types";
+import { setBed } from "./bed";
 import { useMachine } from "./hooks/useMachine";
 
-export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools";
-const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools"];
+export type Route = "home" | "talk" | "draw" | "photo" | "design" | "make" | "machine" | "projects" | "tools" | "settings";
+const ROUTES: Route[] = ["home", "talk", "draw", "photo", "design", "make", "machine", "projects", "tools", "settings"];
 export const routeFromHash = (h: string): Route => {
   const r = h.replace(/^#\/?/, "").split("/")[0] as Route;
   return ROUTES.includes(r) ? r : "home";
@@ -26,6 +27,7 @@ export interface Ctx {
   can: (need: Level) => boolean;
   route: Route; go: (r: Route) => void;
   health: Health | null; refreshHealth: () => void;
+  profile: MachineProfile | null; refreshProfile: () => void;
   machine: MachineStatus; sendMachine: (cmd: Record<string, unknown>) => boolean;
   /** the toolpath plan the user is looking at / about to send */
   cam: CamResult | null; setCam: (c: CamResult | null) => void;
@@ -55,12 +57,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => { const f = () => setRoute(routeFromHash(location.hash)); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const refreshHealth = useCallback(() => { api.health().then(setHealth).catch(() => setHealth(null)); }, []);
   useEffect(() => { refreshHealth(); }, [refreshHealth]);
+  const [profile, setProfile] = useState<MachineProfile | null>(null);
+  const refreshProfile = useCallback(() => { api.machineProfile().then((p) => { setBed(p.travel_mm); setProfile(p); }).catch(() => undefined); }, []);
+  useEffect(() => { refreshProfile(); }, [refreshProfile]);
 
   const go = useCallback((r: Route) => { location.hash = `/${r}`; }, []);
   const setProjectId = useCallback((id: string | null) => { setPid(id); if (id) localStorage.setItem("projectId", id); else localStorage.removeItem("projectId"); }, []);
   const showError = useCallback((msg: string) => { setToast(msg); window.setTimeout(() => setToast(null), 5000); }, []);
 
-  const value = useMemo<Ctx>(() => ({ level, setLevel, can, route, go, health, refreshHealth, machine, sendMachine: send, cam, setCam, projectId, setProjectId, seed, setSeed, toast, showError }),
-    [level, setLevel, can, route, go, health, refreshHealth, machine, send, cam, projectId, setProjectId, seed, toast, showError]);
+  const value = useMemo<Ctx>(() => ({ level, setLevel, can, route, go, health, refreshHealth, profile, refreshProfile, machine, sendMachine: send, cam, setCam, projectId, setProjectId, seed, setSeed, toast, showError }),
+    [level, setLevel, can, route, go, health, refreshHealth, profile, refreshProfile, machine, send, cam, projectId, setProjectId, seed, toast, showError]);
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

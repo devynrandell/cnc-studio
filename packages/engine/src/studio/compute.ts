@@ -15,7 +15,7 @@ import { encodePng } from '../png'
 import { renderPreview, renderThumbnail } from '../preview'
 import { makeRelief, reliefFromJSON, reliefStl, reliefToJSON, shadedRelief, type ReliefOptions } from '../relief'
 import { planCam } from '../cam/planner'
-import { setMaxThrough, type Spec } from '../templates'
+import { setMachineLimits, setMaxThrough, type Spec } from '../templates'
 import { traceImage, traceSketchPaths, traceSvg, type TraceOptions } from '../trace'
 import { fmtDual } from '../units'
 import { pyRound } from '../util'
@@ -27,6 +27,7 @@ export interface DesignOut { spec: Spec; dims: Dims; summary: string; warnings: 
 export function libraryFrom(d: Partial<LibraryData> | null | undefined): Library {
   const lib = Library.fromJSON(d)
   setMaxThrough(lib.maxThroughMm())
+  setMachineLimits(lib.machine.travel_mm, lib.machine.stock_margin_mm)
   return lib
 }
 
