@@ -1,3 +1,4 @@
+import { plasmaDryRunGcode } from '../plasma'
 // Guarded machine control: enforces door / soft-limit / checks rules and runs guided sequences (zeroing, board scan, tool change).
 import { parseGcode } from '../gcode'
 import type { MachineProfile } from '../library'
@@ -91,7 +92,8 @@ export class MachineController {
     if (o.first_run && !(o.air_cut || o.confirm_first_run)) throw new MachineRefused('This is the first run of this job. Do an air cut first (the bit stays above the wood), or confirm you have already done one.')
     const st = await this.requireSafe()
     if (!st.homed && !['fluidnc', 'grbl'].includes(this.client.kind)) throw new MachineRefused('Home the machine first.')
-    const parsed = parseGcode(gcode, (this.profile.kind ?? 'router') === 'laser')
+    const kind = this.profile.kind ?? 'router'
+    const parsed = parseGcode(gcode, kind === 'laser' ? true : kind === 'plasma' ? 'plasma' : false)
     if (parsed.unknown.length) throw new MachineRefused('The file has commands that are not allowed: ' + parsed.unknown.slice(0, 3).map(u => u[1]).join(', '))
     let rotated = false
     if (this.placement?.ok && Math.abs(this.placement.angle_deg) >= 0.01) { gcode = rotateGcode(gcode, this.placement.angle_deg); rotated = true }
@@ -103,7 +105,7 @@ export class MachineController {
           throw new MachineRefused("With the board where it is, part of the job would run past the machine's travel. Move the board further onto the bed and scan it again.")
       }
     }
-    if (o.air_cut) { gcode = (this.profile.kind ?? 'router') === 'laser' ? laserDryRunGcode(gcode) : airCutGcode(gcode); name = /\.\w+$/.test(name) ? name.replace(/(\.\w+)$/, '_aircut$1') : name + '_aircut' }
+    if (o.air_cut) { gcode = (this.profile.kind ?? 'router') === 'laser' ? laserDryRunGcode(gcode) : (this.profile.kind ?? 'router') === 'plasma' ? plasmaDryRunGcode(gcode) : airCutGcode(gcode); name = /\.\w+$/.test(name) ? name.replace(/(\.\w+)$/, '_aircut$1') : name + '_aircut' }
     const path = await this.client.upload(name, gcode)
     await this.client.runJob(path)
     this.event('job_started', { file: name, air_cut: !!o.air_cut, rotated })

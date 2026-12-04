@@ -103,8 +103,7 @@ function MachineForm({ machine, kinds, onSaved, onCancel }: { machine: MachinePr
 
         {kind === "plasma" && m.plasma && <>
           <Num label="Cutting current" unit="A" value={m.plasma.amps} onChange={(v) => set({ plasma: { ...m.plasma!, amps: v } })} />
-          <Num label="Kerf width" unit="mm" step={0.1} value={m.plasma.kerf_mm} onChange={(v) => set({ plasma: { ...m.plasma!, kerf_mm: v } })} />
-          <Num label="Pierce delay" unit="s" step={0.1} value={m.plasma.pierce_delay_s} onChange={(v) => set({ plasma: { ...m.plasma!, pierce_delay_s: v } })} />
+          <Num label="Kerf width (at 3 mm plate)" unit="mm" step={0.1} value={m.plasma.kerf_mm} onChange={(v) => set({ plasma: { ...m.plasma!, kerf_mm: v } })} />
           <Num label="Pierce height" unit="mm" step={0.1} value={m.plasma.pierce_height_mm} onChange={(v) => set({ plasma: { ...m.plasma!, pierce_height_mm: v } })} />
           <Num label="Cut height" unit="mm" step={0.1} value={m.plasma.cut_height_mm} onChange={(v) => set({ plasma: { ...m.plasma!, cut_height_mm: v } })} />
           <Num label="Top cutting speed" unit="mm/min" step={100} value={m.max_feed_mm_min} onChange={(v) => set({ max_feed_mm_min: v })} />
@@ -146,7 +145,7 @@ const SUPPORT: Record<MachineKind, string> = {
   router: "Full support: designs, toolpaths, simulator checks and machine control.",
   mill: "Full support: designs, toolpaths, simulator checks and machine control.",
   laser: "Laser engraving, cutting, photo engraving and material tests are ready on the Make tab.",
-  plasma: "Machine control works now; plasma cutting files are coming soon.",
+  plasma: "Plasma cutting is ready on the Make tab: kerf offsets, lead-ins, pierce settings by thickness and copies on a sheet. Pierce delay is set per thickness there.",
   printer: "3D printing is ready on the Make tab: slice designs or STL/OBJ files, download the G-code or send it to Klipper over Wi-Fi.",
 };
 

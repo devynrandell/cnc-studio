@@ -57,6 +57,7 @@ export interface CamResult {
   operations?: CamOperation[];
   laser?: { ops: LaserOp[]; material: string; material_name: string; burn_m: number };
   printer?: PrintInfo;
+  plasma?: PlasmaInfo;
 }
 export interface LaserOp { id: string; kind: string; label: string; feed: number; power_pct: number; passes: number; skipped: boolean }
 export interface LaserTestResult { job_id: string; ok: boolean; summary: string; warnings: string[]; blocking_reasons: string[]; est_time_s: number; stock_mm: number[]; preview_url: string; file: string; download_url: string }
@@ -102,4 +103,8 @@ export interface PrintInfo {
   layers: number; filament_m: number; filament_g: number; size_mm: number[]; filament_name: string; overhang_mm2: number
   settings: { filament: string; quality: "draft" | "normal" | "fine"; layer_height_mm: number; walls: number; top_layers: number; bottom_layers: number; infill_pct: number; supports: boolean
     support_angle_deg: number; adhesion: "skirt" | "brim" | "none"; brim_mm: number; hotend_c: number; bed_c: number; fan_pct: number; speed_mm_s: number; line_width: number }
+}
+export interface PlasmaInfo {
+  recipe: { feed: number; pierce_delay_s: number; pierce_height_mm: number; cut_height_mm: number; kerf_mm: number; amps: number; max_pierce_mm: number; max_sever_mm: number }
+  material: string; material_name: string; pierces: number; cut_m: number; copies: number; small_holes: { skipped: number; slowed: number }
 }

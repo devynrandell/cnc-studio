@@ -58,7 +58,10 @@ export interface Parsed {
   lines: number
 }
 
-export function parseGcode(text: string, laser = false): Parsed {
+/** `mode`: true for a laser (M4, M8/M9); 'plasma' also allows touch-off probing (G38.2, G92). */
+export function parseGcode(text: string, mode: boolean | 'plasma' = false): Parsed {
+  const laser = mode === true
+  const allowedG = mode === 'plasma' ? new Set([...ALLOWED_G, 38.2, 92]) : ALLOWED_G
   const P: Parsed = { segs: [], issues: [], unknown: [], spindleRpms: [], firstMotionLine: null, unitsMmBeforeMotion: false,
     absBeforeMotion: false, spindleOnLine: null, dwellAfterSpindle: false, endsSpindleOff: false, ended: false, lines: 0 }
   let pos: P3 = [0, 0, 0]
@@ -85,7 +88,7 @@ export function parseGcode(text: string, laser = false): Parsed {
     }
     if ('F' in d) feed = d.F!
     if ('S' in d) { rpm = d.S!; P.spindleRpms.push(rpm) }
-    for (const g of gcodes) if (!ALLOWED_G.has(g)) P.unknown.push([n, `G${fmtG(g)}`])
+    for (const g of gcodes) if (!allowedG.has(g)) P.unknown.push([n, `G${fmtG(g)}`])
     for (const m of mcodes) {
       const mi = Math.trunc(m)
       if (!(laser ? LASER_M : ALLOWED_M).has(mi)) P.unknown.push([n, `M${fmtG(m)}`])

@@ -79,7 +79,7 @@ export function toStudioError(e: unknown): StudioError {
   if (e instanceof MachineRefused) return new StudioError(409, e.message, true)
   if (e instanceof MachineError) return new StudioError(502, e.message)
   if (e instanceof EngineError) return new StudioError(422, e.message)
-  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|LaserError|PrintError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
+  if (e instanceof Error && /^(SpecError|ValidationError|CamError|ReliefError|TraceError|LaserError|PrintError|PlasmaError|UnknownMaterial|ForbiddenMaterial|ToolRejected)$/.test(e.name)) return new StudioError(422, e.message)
   return new StudioError(500, e instanceof Error ? e.message : String(e))
 }
 
@@ -402,7 +402,7 @@ export class Studio {
       const state = p.state ?? newConvState()
       if (!state.spec || p.status === 'new') throw new StudioError(409, 'This project has no 3D model yet. Describe what you want to make first.')
       const kind = machineKind(this.lib.machine)
-      if (kind !== 'router' && kind !== 'mill' && kind !== 'laser' && kind !== 'printer') {
+      if (kind !== 'router' && kind !== 'mill' && kind !== 'laser' && kind !== 'printer' && kind !== 'plasma') {
         const label = MACHINE_KINDS.find(k => k.kind === kind)!.label.toLowerCase()
         throw new StudioError(409, `Your selected machine is a ${label}. Making files for a ${label} is coming soon; select a CNC router or mill under Machines to make toolpaths now.`)
       }
@@ -412,7 +412,9 @@ export class Studio {
       await this.store.putJob(job)
       let out
       try {
-        out = kind === 'printer'
+        out = kind === 'plasma'
+          ? await this.compute.runPlasma({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() })
+          : kind === 'printer'
           ? await this.compute.runPrint({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body: body as any, projectName: p.name, libData: this.libData() })
           : kind === 'laser'
           ? await this.compute.runLaser({ spec: state.spec, relief: state.spec.relief ? p.relief : null, body, material, projectName: p.name, libData: this.libData() })
@@ -428,7 +430,7 @@ export class Studio {
       for (const j of old) await this.store.deleteJob(j.id)
       if (!state.spec.relief) p.thumbnail = pngUrl(out.thumbnail)
       p.status = out.ok ? 'planned' : 'blocked'
-      if (kind !== 'printer' && material !== state.spec.material) { state.spec.material = material; p.state = state; p.spec = state.spec; p.material = material }
+      if ((kind === 'router' || kind === 'mill') && material !== state.spec.material) { state.spec.material = material; p.state = state; p.spec = state.spec; p.material = material }
       await this.put(p)
       const res: any = {
         job_id: job.id, project_id: id, ok: out.ok, summary: out.summary, blocking_reasons: out.blocking_reasons, warnings: out.warnings, est_time_s: r.est_time_s,
@@ -437,6 +439,7 @@ export class Studio {
         ...(state.spec.relief ? { relief: true } : {}),
         ...((r as any).laser ? { laser: (r as any).laser } : {}),
         ...((r as any).printer ? { printer: (r as any).printer } : {}),
+        ...((r as any).plasma ? { plasma: (r as any).plasma } : {}),
       }
       for (const pr of r.programs) res.programs.push({ ...pr, checks: r.checks[pr.file], download_url: this.urls.make(out.gcode[pr.file]!, 'text/plain') })
       if (body.include_toolpath) res.toolpath = await this.toolpath(res.toolpath_url)
@@ -504,7 +507,7 @@ export class Studio {
       }
       const files = j.files.filter(f => f.endsWith('.nc'))
       if (!files.length || !j.report) throw new StudioError(404, 'No toolpath for this job.')
-      const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '', !!j.report.laser)] as [string, string, ReturnType<typeof parseGcode>])
+      const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '', j.report.laser ? true : j.report.plasma ? 'plasma' : false)] as [string, string, ReturnType<typeof parseGcode>])
       return toolpathJson(parsed, this.lib.machine, j.report.stock_mm)
     })
   }

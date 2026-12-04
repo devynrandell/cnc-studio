@@ -11,6 +11,7 @@ import type { RGBA } from '../image'
 import { jobReport, humanSummary, verifyPlan, type VerifiedJob } from '../jobs'
 import { Library, type LibraryData, type MachineProfile } from '../library'
 import { bedCentre, importModel, layerSlicer, parseStl, placeMesh, planPrint, printMesh, printPreview, PrintError, type Placement, type PrintOptions, type PrintPlan } from '../printer'
+import { planPlasma, plasmaPreview, PlasmaError, type PlasmaOverride } from '../plasma'
 import { laserPreview, laserTestGrid, planLaserDesign, planLaserPhoto, type Gray, type LaserOverride, type LaserPlan, type PhotoMode } from '../laser'
 import { designMeta } from '../part'
 import { encodePng } from '../png'
@@ -69,6 +70,7 @@ export interface CamBody {
   material?: string | null; tabs?: boolean; tab_count?: number | null; tab_width?: number; tab_height?: number; stock_margin?: number | null; ramp_deg?: number
   through_extra?: number; pocket_tool?: string | null; profile_tool?: string | null; engrave_tool?: string | null; feed_overrides?: Record<string, FeedOverride>
   detail?: 'fine' | 'normal' | 'fast'; op_order?: string[] | null; skip_ops?: string[]; include_toolpath?: boolean
+  /** plasma only */ plasma_overrides?: PlasmaOverride; through_features?: boolean; lead_in_mm?: number; overcut_mm?: number; copies?: number; part_gap_mm?: number; touch_off?: boolean; switch_offset_mm?: number
   /** laser only */ laser_overrides?: Record<string, LaserOverride>; line_interval_mm?: number; photo_mode?: PhotoMode; invert?: boolean; contrast?: number; brightness?: number
 }
 export interface CamIn { spec: Spec; relief?: ReliefJSON | null; body: CamBody; material: string; projectName: string; libData: Partial<LibraryData> | null }
@@ -248,6 +250,35 @@ export async function runPrint(i: PrintIn): Promise<CamOut> {
     thumbnail: await encodePng(th.data, th.width, th.height), blocking_reasons: plan.blocking, warnings: plan.warnings }
 }
 
+// ------------------------------------------------------------------------------------------------ plasma
+export async function runPlasma(i: CamIn): Promise<CamOut> {
+  const lib = libraryFrom(i.libData)
+  const m = lib.machine
+  if (i.relief) throw new PlasmaError("A 3D carving can't be cut with a plasma torch — it only cuts all the way through. Use the router, or the laser to engrave the picture.")
+  const built = i.spec.cad ? finishPart(i.spec, compileModel(i.spec.cad as CadModel), lib) : buildPart(i.spec, lib)
+  const a = built.analysis
+  const b = i.body
+  const plan = planPlasma({ outline: a.outline, holes: a.through_holes, engrave: a.pockets.map(([, r]) => r), thickness: a.thickness }, m, {
+    material: i.material, project_name: i.projectName, thickness_mm: a.thickness, overrides: b.plasma_overrides, through_features: b.through_features, lead_in_mm: b.lead_in_mm,
+    overcut_mm: b.overcut_mm, copies: b.copies, part_gap_mm: b.part_gap_mm, touch_off: b.touch_off, switch_offset_mm: b.switch_offset_mm })
+  const rec = plan.recipe
+  const tool = `Plasma ${rec.amps} A`
+  const n = plan.checks.reduce((acc, c) => ({ ...acc, [`n_${c.status}`]: acc[`n_${c.status}` as 'n_pass'] + 1 }), { n_pass: 0, n_warn: 0, n_fail: 0 })
+  const report = {
+    stock_mm: plan.sheet_mm, origin_offset: [0, 0], material: plan.material.key, est_time_s: plan.est_time_s, warnings: plan.warnings, unreachable: {}, operations: [],
+    programs: [{ file: plan.filename, tool, tool_key: 'torch', est_time_s: plan.est_time_s, cut_length_mm: plan.cut_len_mm,
+      feeds: { rpm: 0, feed: rec.feed, plunge: 0, doc: plan.sheet_mm[2], stepover: 0, chip_load_mm: 0, note: '', source: 'Plasma cut chart', formula: 'speed by amps and thickness' },
+      ops: [{ op: `${plan.pierces} pierces, ${(plan.cut_len_mm / 1000).toFixed(2)} m of cutting`, passes: 1, kind: 'cut' }] }],
+    ok: plan.ok, summary: { ok: plan.ok, ...n, blocking_reasons: plan.blocking, warnings: [] }, design_match: null, sim_deepest_mm: 0,
+    checks: { [plan.filename]: plan.checks }, job_checks: [], files: [plan.filename, 'preview.png', 'thumbnail.png'], created: Date.now() / 1000,
+    plasma: { recipe: rec, material: plan.material.key, material_name: plan.material.name, pierces: plan.pierces, cut_m: pyRound(plan.cut_len_mm / 1000, 2), copies: plan.copies, small_holes: plan.small_holes },
+  }
+  const pv = plasmaPreview(plan), th = plasmaPreview(plan, 160)
+  return { ok: plan.ok, summary: `${describeSpec(i.spec)}${plan.copies > 1 ? ` x ${plan.copies}` : ''}, plasma-cut from ${plan.sheet_mm[2]} mm ${plan.material.name.toLowerCase()}`,
+    report: report as any, gcode: { [plan.filename]: plan.gcode }, preview: await encodePng(pv.data, pv.width, pv.height), thumbnail: await encodePng(th.data, th.width, th.height),
+    blocking_reasons: plan.blocking, warnings: plan.warnings }
+}
+
 /** Everything the worker exposes. */
-export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest, runPrint }
+export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest, runPrint, runPlasma }
 export type ComputeApi = { [K in keyof typeof COMPUTE]: (...a: Parameters<(typeof COMPUTE)[K]>) => Promise<Awaited<ReturnType<(typeof COMPUTE)[K]>>> }
