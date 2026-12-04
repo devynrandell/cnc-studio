@@ -7,4 +7,4 @@ if ! command -v bun >/dev/null 2>&1; then
   curl -fsSL https://bun.sh/install | bash || { echo "Couldn't install Bun. Check your internet connection and try again."; read -n1; exit 1; }
   export PATH="$HOME/.bun/bin:$PATH"
 fi
-exec bun cnc-studio-wifi-bridge.ts
+exec bun bridge.ts
