@@ -3,7 +3,7 @@ import { planCam, planReport, totalTimeS, type Analysis, type CamOptions, type C
 import { parseGcode, segLength, segPoints, type Parsed } from './gcode'
 import type { Library, MachineProfile } from './library'
 import { runChecks, summarize, type CheckResult, type CheckSummary } from './safety'
-import { designTarget, simDeepest, simulate, type SimResult } from './sim'
+import { chooseRes, designTarget, simDeepest, simulate, type SimEvent, type SimResult } from './sim'
 import { fmtDual } from './units'
 import { fx, pyRound } from './util'
 
@@ -62,7 +62,9 @@ export function designMatch(plan: CamPlan, sim: SimResult): [Record<string, numb
 
 export function verifyPlan(plan: CamPlan, lib: Library, opts: CamOptions): VerifiedJob {
   const parsed = plan.programs.map(p => parseGcode(p.gcode))
-  const sim = simulate(parsed.map((pr, i) => [pr, plan.programs[i]!.tool]), plan.stock)
+  const res = chooseRes(plan.stock), snx = Math.trunc(plan.stock[0] / res) + 2, sny = Math.trunc(plan.stock[1] / res) + 2
+  const sim = simulate(parsed.map((pr, i) => [pr, plan.programs[i]!.tool]), plan.stock, res,
+    { machine: lib.machine, docs: plan.programs.map(p => p.fs.doc), target: designTarget(plan, res, snx, sny) })
   const checks: Record<string, CheckResult[]> = {}
   plan.programs.forEach((p, i) => {
     const unreach: Record<string, number> = {}
@@ -95,18 +97,27 @@ export function humanSummary(specSummary: string, plan: CamPlan, thickness: numb
 export const TOOL_COLORS = ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e']
 
 /** Compact data for the 3D/2D viewer. kind per point: 0 rapid, 1 cut, 2 ramp/plunge (descending cut). */
-export function toolpathJson(parsed: [string, string, Parsed][], machine: MachineProfile, stock: [number, number, number], maxPoints = 60000) {
+export interface ToolpathExtra {
+  mode?: 'router' | 'laser' | 'plasma'
+  /** per program: the bit's real shape (routers and mills) */
+  bits?: (Record<string, unknown> | null)[]
+  /** problems the cut simulation found, timed on the same clock as the playback */
+  events?: SimEvent[]
+  kerf_mm?: number
+}
+export function toolpathJson(parsed: [string, string, Parsed][], machine: MachineProfile, stock: [number, number, number], maxPoints = 60000, extra: ToolpathExtra = {}) {
   const progs: any[] = []
   let tTotal = 0
   const r3 = (p: number[]) => p.map(v => pyRound(v, 3))
   parsed.forEach(([fname, toolName, p], pi) => {
-    let pts: number[][] = [], kinds: number[] = [], times: number[] = []
+    let pts: number[][] = [], kinds: number[] = [], times: number[] = [], power: number[] = []
+    const laser = extra.mode === 'laser', sMax = machine.laser?.s_max || 1000
     let t = 0
     let last: number[] | null = null
     for (const s of p.segs) {
       const poly = s.kind === 'arc' ? segPoints(s, 0.05) : [s.p0, s.p1]
       if ((last === null || Math.hypot(last[0]! - poly[0]![0], last[1]! - poly[0]![1], last[2]! - poly[0]![2]) > 1e-6) && !pts.length) {
-        pts.push(r3(poly[0]!)); kinds.push(0); times.push(pyRound(t, 3))
+        pts.push(r3(poly[0]!)); kinds.push(0); times.push(pyRound(t, 3)); if (laser) power.push(0)
       }
       const L = segLength(s)
       const speed = (s.kind === 'rapid' ? machine.rapid_mm_min : Math.max(s.feed, 1)) / 60
@@ -115,19 +126,21 @@ export function toolpathJson(parsed: [string, string, Parsed][], machine: Machin
       for (let k = 1; k < poly.length; k++) cum.push(cum[k - 1]! + Math.hypot(poly[k]![0] - poly[k - 1]![0], poly[k]![1] - poly[k - 1]![1], poly[k]![2] - poly[k - 1]![2]))
       const tot = cum[cum.length - 1]! > 0 ? cum[cum.length - 1]! : 1
       const kind = s.kind === 'rapid' ? 0 : s.p1[2] < s.p0[2] - 1e-6 ? 2 : 1
-      for (let k = 1; k < poly.length; k++) { pts.push(r3(poly[k]!)); kinds.push(kind); times.push(pyRound(t + (dur * cum[k]!) / tot, 3)) }
+      const pw = laser && s.kind !== 'rapid' ? pyRound(Math.min(1, Math.max(0, s.rpm / sMax)), 3) : 0
+      for (let k = 1; k < poly.length; k++) { pts.push(r3(poly[k]!)); kinds.push(kind); times.push(pyRound(t + (dur * cum[k]!) / tot, 3)); if (laser) power.push(pw) }
       t += dur
       last = poly[poly.length - 1]!
     }
     if (pts.length > maxPoints) {
       const step = Math.ceil(pts.length / maxPoints)
       const keep = pts.map((_, i) => i).filter(i => i % step === 0 || i === pts.length - 1 || (i && kinds[i] !== kinds[i - 1]))
-      pts = keep.map(i => pts[i]!); kinds = keep.map(i => kinds[i]!); times = keep.map(i => times[i]!)
+      pts = keep.map(i => pts[i]!); kinds = keep.map(i => kinds[i]!); times = keep.map(i => times[i]!); if (laser) power = keep.map(i => power[i]!)
     }
-    progs.push({ file: fname, tool: toolName, color: TOOL_COLORS[pi % TOOL_COLORS.length], points: pts, kinds, times, duration_s: pyRound(t, 1) })
+    progs.push({ file: fname, tool: toolName, color: TOOL_COLORS[pi % TOOL_COLORS.length], points: pts, kinds, times, duration_s: pyRound(t, 1),
+      ...(laser ? { power } : {}), bit: extra.bits?.[pi] ?? null, events: (extra.events ?? []).filter(e => e.prog === pi) })
     tTotal += t
   })
-  return { unit: 'mm', stock: [...stock], programs: progs, duration_s: pyRound(tTotal, 1), kind_legend: { 0: 'rapid', 1: 'cut', 2: 'ramp / plunge' } }
+  return { unit: 'mm', mode: extra.mode ?? 'router', kerf_mm: extra.kerf_mm ?? null, stock: [...stock], programs: progs, duration_s: pyRound(tTotal, 1), kind_legend: { 0: 'rapid', 1: 'cut', 2: 'ramp / plunge' } }
 }
 
 /** Shaded wood-coloured RGBA image of a height map (row 0 at the top = largest y). */
@@ -160,13 +173,14 @@ export interface JobReport extends ReturnType<typeof planReport> {
   sim_deepest_mm: number
   checks: Record<string, CheckResult[]>
   job_checks: CheckResult[]
+  events: SimEvent[]
   files: string[]
   created: number
 }
 
 export function jobReport(vj: VerifiedJob): JobReport {
   return { ...planReport(vj.plan), ok: vj.summary.ok, summary: vj.summary, design_match: vj.design_match, sim_deepest_mm: pyRound(simDeepest(vj.sim), 3),
-    checks: vj.checks, job_checks: vj.job_checks, files: vj.plan.programs.map(p => p.filename), created: Date.now() / 1000 }
+    checks: vj.checks, job_checks: vj.job_checks, files: vj.plan.programs.map(p => p.filename), created: Date.now() / 1000, events: vj.sim.events ?? [] }
 }
 
 export function runCamPipeline(analysis: Analysis, meta: DesignMeta, lib: Library, opts: CamOptions): [VerifiedJob, JobReport] {

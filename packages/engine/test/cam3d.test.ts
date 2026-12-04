@@ -83,7 +83,7 @@ test('a part with tall vertical walls passes every safety check (no strip left a
   const s = new Studio(new MemoryStore())
   const box: Doc3D = { ...emptyDoc(), features: [{ id: 'b', name: 'Box', type: 'primitive', prim: { kind: 'box', size: [40, 30, 20] }, place: P([0, 0, 0]) }] }
   const m = await s.solidToCam(await exportDoc(box, 'stl'), { volume_mm3: 24000 }) as any
-  for (const detail of ['fast', 'normal']) {
+  for (const detail of ['fast', 'normal'] as const) {
     const cam = await s.cam(m.project.id, { material: 'hardwood', detail }) as any
     expect(cam.blocking_reasons).toEqual([])
     expect(cam.ok).toBe(true)

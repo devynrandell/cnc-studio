@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { CamResult, Material, Project, Tool, Toolpath } from "../api/types";
 import { BitIcon } from "../components/BitIcon";
 import { GcodeView } from "../components/GcodeView";
-import { ToolpathViewer } from "../components/ToolpathViewer";
+import { CutSim } from "../components/CutSim";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 import { LaserMake } from "./LaserMake";
@@ -278,7 +278,7 @@ function CncMake() {
           <section className="card" style={{ marginTop: 16 }}>
             <h2>What the finished part will look like</h2>
             <img className="zmap" src={mine.preview_url} alt="Simulated result and toolpaths" />
-            {tp && <><h2 style={{ marginTop: 14 }}>Watch the cutting</h2><ToolpathViewer data={tp} /></>}
+            {tp && <><h2 style={{ marginTop: 14 }}>Simulate the cut</h2><p className="dim small">A virtual run of the whole job on your board, with the real bit and collet. Check it before the real cut.</p><CutSim data={tp} /></>}
           </section>
 
           {adv && (

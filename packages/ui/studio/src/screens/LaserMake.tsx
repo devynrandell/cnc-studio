@@ -3,7 +3,7 @@ import { LASER_MATERIALS, LASER_FORBIDDEN } from "@cnc-studio/engine";
 import { api } from "../api/client";
 import type { CamResult, LaserTestResult, Project, Toolpath } from "../api/types";
 import { GcodeView } from "../components/GcodeView";
-import { ToolpathViewer } from "../components/ToolpathViewer";
+import { CutSim } from "../components/CutSim";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 
@@ -143,7 +143,7 @@ export function LaserMake() {
         <section className="card" style={{ marginTop: 16 }}>
           <h2>What the burn will look like</h2>
           <img className="zmap" src={mine.preview_url} alt="Simulated laser burn" />
-          {tp && <><h2 style={{ marginTop: 14 }}>Watch the laser path</h2><ToolpathViewer data={tp} /></>}
+          {tp && <><h2 style={{ marginTop: 14 }}>Simulate the burn</h2><CutSim data={tp} /></>}
         </section>
 
         {adv && <section className="card" style={{ marginTop: 16 }} aria-label="G-code"><h2>G-code <span className="adv-tag">ADVANCED</span></h2><GcodeView programs={mine.programs} jobId={mine.job_id} /></section>}

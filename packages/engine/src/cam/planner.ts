@@ -100,6 +100,7 @@ export function planReport(p: CamPlan) {
     stock_mm: p.stock.map(v => pyRound(v, 2)), origin_offset: p.origin_offset.map(v => pyRound(v, 3)), material: p.material.key,
     est_time_s: pyRound(totalTimeS(p)), warnings: p.warnings, unreachable: p.unreachable, operations: p.operations,
     programs: p.programs.map(q => ({ file: q.filename, tool: q.tool.name, tool_key: q.tool.key, feeds: q.fs, est_time_s: pyRound(q.est_time_s),
+      bit: { kind: q.tool.kind, diameter: q.tool.diameter, flute_length: q.tool.flute_length, stickout: q.tool.stickout, shank: q.tool.shank, angle: q.tool.angle },
       ops: q.ops, cut_length_mm: pyRound(q.cut_len_mm) })),
   }
 }

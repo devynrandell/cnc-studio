@@ -462,6 +462,6 @@ export function printToolpath(plan: Pick<PrintPlan, 'moves' | 'est_time_s' | 'fi
     kinds.push(kind === 0 ? 0 : kind === 1 ? 1 : 2)
     times.push(pyRound(i * tPer, 2))
   }
-  return { unit: 'mm', stock: [m.travel_mm[0], m.travel_mm[1], plan.size_mm[2]], duration_s: plan.est_time_s, kind_legend: { 0: 'travel', 1: 'walls', 2: 'infill and supports' },
+  return { unit: 'mm', mode: 'printer' as const, layer_height: plan.layer_height, events: [] as never[], stock: [m.travel_mm[0], m.travel_mm[1], plan.size_mm[2]], duration_s: plan.est_time_s, kind_legend: { 0: 'travel', 1: 'walls', 2: 'infill and supports' },
     programs: [{ file: plan.filename, tool: `${plan.filament.name} ${plan.layer_height} mm`, color: '#5ab0ff', points: pts, kinds, times, duration_s: plan.est_time_s }] }
 }

@@ -91,9 +91,11 @@ export interface MachineProfile {
   max_shank_mm: number; spoilboard_allowance_mm: number; stock_margin_mm: number; clearance_z: number; safe_z: number; spindle_wait_s: number; interlock: boolean;
   probe_plate_thickness_mm: number; probe_seek_mm_min: number; work_origin_mm: number[];
 }
+export interface SimEvent { prog: number; seg: number; t: number; line: number; kind: "rapid" | "overload" | "plunge" | "holder" | "gouge" | "travel" | "spoilboard"; severity: "fail" | "warn"; at: [number, number, number]; value: number; area_mm2?: number; count: number }
+export interface ToolpathBit { kind: string; diameter: number; flute_length: number; stickout: number; shank: number; angle: number | null }
 export interface Toolpath {
-  unit: string; stock: number[]; duration_s: number;
-  programs: { file: string; tool: string; color: string; points: number[][]; kinds: number[]; times: number[]; duration_s: number }[];
+  unit: string; stock: number[]; duration_s: number; mode?: "router" | "laser" | "plasma" | "printer"; kerf_mm?: number | null; layer_height?: number;
+  programs: { file: string; tool: string; color: string; points: number[][]; kinds: number[]; times: number[]; duration_s: number; power?: number[]; bit?: ToolpathBit | null; events?: SimEvent[] }[];
 }
 
 export interface Placement {

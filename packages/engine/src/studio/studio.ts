@@ -532,7 +532,10 @@ export class Studio {
       const files = j.files.filter(f => f.endsWith('.nc'))
       if (!files.length || !j.report) throw new StudioError(404, 'No toolpath for this job.')
       const parsed = files.map(f => [f, j.report.programs.find((p: any) => p.file === f)?.tool ?? f, parseGcode(j.gcode[f] ?? '', j.report.laser ? true : j.report.plasma ? 'plasma' : false)] as [string, string, ReturnType<typeof parseGcode>])
-      return toolpathJson(parsed, this.lib.machine, j.report.stock_mm)
+      const rp = files.map(f => j.report.programs?.find((p: any) => p.file === f))
+      const mode = j.report.laser ? 'laser' : j.report.plasma ? 'plasma' : 'router'
+      return toolpathJson(parsed, this.lib.machine, j.report.stock_mm, 400000, { mode, bits: rp.map((p: any) => p?.bit ?? null), events: j.report.events ?? [],
+        kerf_mm: mode === 'plasma' ? j.report.plasma?.recipe?.kerf_mm : mode === 'laser' ? this.lib.machine.laser?.kerf_mm : undefined })
     })
   }
   /** A job's G-code, optionally converted to another controller's dialect. */

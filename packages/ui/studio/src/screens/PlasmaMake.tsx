@@ -3,7 +3,7 @@ import { PLASMA_MATERIALS } from "@cnc-studio/engine";
 import { api } from "../api/client";
 import type { CamResult, Project, Toolpath } from "../api/types";
 import { GcodeView } from "../components/GcodeView";
-import { ToolpathViewer } from "../components/ToolpathViewer";
+import { CutSim } from "../components/CutSim";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 
@@ -130,7 +130,7 @@ export function PlasmaMake() {
           <h2>The cut paths on the sheet</h2>
           <img className="zmap" src={mine.preview_url} alt="Cut paths on the sheet" />
           <p className="dim small">Black: cuts (as wide as the kerf). Yellow: lead-ins, which start in the scrap. Outside edges are cut clockwise and holes counter-clockwise so the clean side of the cut stays on the part.</p>
-          {tp && <><h2 style={{ marginTop: 14 }}>Watch the torch</h2><ToolpathViewer data={tp} /></>}
+          {tp && <><h2 style={{ marginTop: 14 }}>Simulate the cut</h2><CutSim data={tp} /></>}
         </section>
 
         {adv && <section className="card" style={{ marginTop: 16 }} aria-label="G-code"><h2>G-code <span className="adv-tag">ADVANCED</span></h2><GcodeView programs={mine.programs} jobId={mine.job_id} /></section>}
