@@ -8,7 +8,7 @@ import { convertPost, postExtension } from '../cam/post'
 import { computeFeeds } from '../feeds'
 import { parseGcode } from '../gcode'
 import { toolpathJson } from '../jobs'
-import { Library, MACHINE_KINDS, machineKind, machinePreset, validateMachine, type LibraryData, type MachineKind, type MachineProfile, type Material, type Tool } from '../library'
+import { Library, MACHINE_KINDS, machineKind, machinePreset, validateMachine, type Connection, type LibraryData, type MachineKind, type MachineProfile, type Material, type Tool } from '../library'
 import {
   FluidNCClient, GrblSerialClient, MachineController, MachineError, MachineRefused, SimulatedMachine, fromBoard, placementToJSON, requestSerialPort,
   type MachineStatus, type SerialLike,
@@ -16,6 +16,8 @@ import {
 import { movesFromGcode, printToolpath } from '../printer'
 import { emptyDoc, validateDoc, type Doc3D } from '../cad3d/doc'
 import { sendToMoonraker } from '../machine/klipper'
+import { CATALOG, catalogModel, profileFromCatalog } from '../machine/catalog'
+import { sendJobTo } from '../machine/hosts'
 import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
 import { cleanupStrokes, cleanSvg } from '../sketch'
@@ -673,6 +675,62 @@ export class Studio {
       return m
     })
   }
+  /** The machine catalog: current popular models of each type, with specs and how each one connects. */
+  catalog(kind?: MachineKind) { return Promise.resolve(CATALOG.filter(m => !kind || m.kind === kind).map(m => ({ ...m }))) }
+  /** Add a machine from the catalog (its size, power and connection filled in) and make it the active one. */
+  addCatalogMachine(id: string, name?: string, select = true) {
+    return this.run(async () => {
+      const cm = catalogModel(id)
+      if (!cm) throw new StudioError(404, 'That model is not in the catalog.')
+      if (this.lib.machines.length >= 20) throw new StudioError(422, 'You can have up to 20 machines.')
+      if (this.runJobId && select) throw new StudioError(409, "A job is running. Add the machine when it's finished.")
+      const m = { ...profileFromCatalog(cm, name?.trim() || undefined), id: 'm' + uid() }
+      const bad = validateMachine(m)
+      if (bad.length) throw new StudioError(422, bad.join('. ') + '.')
+      this.lib.machines.push(m)
+      await this.saveLib()
+      if (select) await this.selectMachine(m.id!)
+      return m
+    })
+  }
+  /** How jobs get to a machine (method, address, sign-in). */
+  setConnection(c: Connection, id?: string) {
+    return this.run(async () => {
+      const methods = ['usb-grbl', 'wifi-fluidnc', 'moonraker', 'octoprint', 'prusalink', 'buildbotics', 'usb-marlin', 'file']
+      if (!methods.includes(c.method)) throw new StudioError(422, 'Unknown connection type.')
+      c = { ...c, host: c.host?.trim() }
+      if (c.host !== undefined && c.host !== '' && !/^[A-Za-z0-9.\-]{1,100}$/.test(c.host)) throw new StudioError(422, "That doesn't look like an IP address or host name (like 192.168.1.40 or printer.local).")
+      if (c.port !== undefined && !(Number.isInteger(c.port) && c.port > 0 && c.port < 65536)) throw new StudioError(422, 'The port must be a number from 1 to 65535.')
+      const clean: Connection = { method: c.method }
+      for (const k of ['host', 'api_key', 'user', 'password'] as const) if (typeof c[k] === 'string' && c[k]!.trim()) clean[k] = c[k]!.trim().slice(0, 200)
+      if (c.port) clean.port = c.port
+      return this.putMachineProfile({ connection: clean }, id)
+    })
+  }
+  /** Send a finished job to the active machine over its network connection (OctoPrint, PrusaLink, Moonraker, Buildbotics). */
+  sendJob(jobId: string, start = true) {
+    return this.run(async () => {
+      const j = await this.job(jobId)
+      if (!j.ok) throw new StudioError(409, 'Fix the problems in the checks before sending this job.')
+      const m = this.lib.machine
+      const c = m.connection
+      if (!c || !['moonraker', 'octoprint', 'prusalink', 'buildbotics'].includes(c.method)) throw new StudioError(422, "This machine isn't set up to receive files over the network. Download the file instead.")
+      const files = j.files.filter(f => f.endsWith('.gcode') || f.endsWith('.nc'))
+      if (!files.length) throw new StudioError(404, 'That job has no G-code.')
+      const out: { file: string; started: boolean; where: string; note?: string }[] = []
+      for (const [i, f] of files.entries()) {
+        const post = m.post && m.post !== 'grbl' && f.endsWith('.nc') ? m.post : null
+        const tool = /T(\d+)/.exec(j.gcode[f] ?? '')
+        const text = post ? convertPost(j.gcode[f]!, post, tool ? Number(tool[1]) : 1) : j.gcode[f]!
+        const name = post ? f.replace(/\.nc$/, `.${postExtension(post)}`) : f
+        // only the first program may start by itself; later bits wait for a tool change
+        const r = await sendJobTo(c, name, text, start && i === 0 && files.length === 1)
+        out.push({ file: name, ...r })
+      }
+      return { sent: out, machine: m.name }
+    })
+  }
+
   /** Make a machine the active one: designs, toolpaths and the Control tab all use it. */
   selectMachine(id: string) {
     return this.run(async () => {

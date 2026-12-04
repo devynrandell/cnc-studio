@@ -90,6 +90,13 @@ export interface MachineProfile {
   name: string; travel_mm: number[]; spindle_rpm: number[]; max_feed_mm_min: number; max_plunge_mm_min: number; rapid_mm_min: number; max_ramp_deg: number;
   max_shank_mm: number; spoilboard_allowance_mm: number; stock_margin_mm: number; clearance_z: number; safe_z: number; spindle_wait_s: number; interlock: boolean;
   probe_plate_thickness_mm: number; probe_seek_mm_min: number; work_origin_mm: number[];
+  connection?: Connection; catalog_id?: string; post?: string;
+}
+export type ConnMethod = "usb-grbl" | "wifi-fluidnc" | "moonraker" | "octoprint" | "prusalink" | "buildbotics" | "usb-marlin" | "file";
+export interface Connection { method: ConnMethod; host?: string; port?: number; api_key?: string; user?: string; password?: string }
+export interface CatalogModel {
+  id: string; brand: string; model: string; kind: MachineKind; current: boolean; travel_mm: [number, number, number]; specs: string[]; controller: string;
+  connection: ConnMethod; port?: number; post: string; how: string; check?: string[]; source: string;
 }
 export interface SimEvent { prog: number; seg: number; t: number; line: number; kind: "rapid" | "overload" | "plunge" | "holder" | "gouge" | "travel" | "spoilboard"; severity: "fail" | "warn"; at: [number, number, number]; value: number; area_mm2?: number; count: number }
 export interface ToolpathBit { kind: string; diameter: number; flute_length: number; stickout: number; shank: number; angle: number | null }

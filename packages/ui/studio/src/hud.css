@@ -341,3 +341,9 @@ button:not(.core-btn) { border-radius: 0; }
 .cutsim-events li.fail button { border-left: 4px solid #ff4d4d; }
 .cutsim-events li.warn button { border-left: 4px solid #ffb547; }
 .cutsim-events li.on button { background: rgba(63, 224, 255, 0.08); border-color: var(--accent); }
+
+/* ---- machine catalog */
+.catalog-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.catalog-card { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line-soft); padding: 12px; }
+.catalog-card ul { margin: 2px 0; padding-left: 18px; font-size: 13px; }
+.warn-text { color: #ffb547; }

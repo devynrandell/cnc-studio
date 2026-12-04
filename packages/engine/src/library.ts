@@ -73,8 +73,23 @@ export interface PrinterSettings {
   /** extruder on the print head (true) or a Bowden tube (false) */ direct_drive?: boolean
 }
 
+/** How the app gets a job onto the machine. */
+export type ConnMethod =
+  | 'usb-grbl'      // GRBL / grblHAL over USB (Web Serial), streamed and controlled from the Control screen
+  | 'wifi-fluidnc'  // FluidNC over Wi-Fi (WebSocket, through the Wi-Fi bridge)
+  | 'moonraker'     // Klipper printers (Moonraker HTTP: Creality K2, Qidi, Sovol, Voron…)
+  | 'octoprint'     // OctoPrint (API key)
+  | 'prusalink'     // Prusa printers on the local network (PrusaLink, user + password)
+  | 'buildbotics'   // Onefinity / Buildbotics controller (beta)
+  | 'usb-marlin'    // Marlin printers over USB (Web Serial)
+  | 'file'          // no direct link: download the file and load it on the machine (USB stick, maker's app…)
+export interface Connection { method: ConnMethod; host?: string; port?: number; api_key?: string; user?: string; password?: string }
+
 export interface MachineProfile {
   /** set when a machine is one of several in an account */ id?: string
+  /** how jobs get to the machine */ connection?: Connection
+  /** the catalog model this profile came from */ catalog_id?: string
+  /** the G-code dialect its controller expects (see cam/post.ts) */ post?: string
   /** what the machine is (default: router) */ kind?: MachineKind
   laser?: LaserSettings
   plasma?: PlasmaSettings
@@ -139,7 +154,7 @@ export function validateMachine(m: MachineProfile): string[] {
   range(m.stock_margin_mm, 0, 100, 'Margin (mm)')
   range(m.max_feed_mm_min, 100, 60000, 'Top speed (mm/min)'); range(m.rapid_mm_min, 100, 60000, 'Rapid speed (mm/min)')
   if (kind === 'router' || kind === 'mill') {
-    range(m.travel_mm?.[2], 20, 400, 'Z travel (mm)')
+    range(m.travel_mm?.[2], 20, 600, 'Z travel (mm)')
     range(m.stock_margin_mm, 3, 100, 'Board margin (mm)')
     range(m.max_plunge_mm_min, 20, 20000, 'Plunge speed (mm/min)'); range(m.probe_plate_thickness_mm, 0.5, 50, 'Touch plate thickness (mm)')
     range(m.max_shank_mm, 1, 25, 'Largest collet (mm)')

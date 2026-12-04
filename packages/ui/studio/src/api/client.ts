@@ -3,7 +3,7 @@
 import { StudioError, type RGBA } from "@cnc-studio/engine";
 import type { ImportResult, CadModel } from "../lib/cad";
 import { studio } from "../studio";
-import type { CamResult, LaserTestResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
+import type { CatalogModel, Connection, CamResult, LaserTestResult, ChatResponse, Feeds, Placement, Project as Proj, Health, JobBrief, LibraryLimits, MachineKind, MachineProfile, MachineStatus, Material, Project, Template, Tool, Toolpath } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public refused = false) { super(message); }
@@ -100,6 +100,10 @@ export const api = {
   machines: () => call<{ machines: MachineProfile[]; active_id: string; kinds: { kind: MachineKind; label: string; blurb: string }[] }>(() => studio().machines()),
   addMachine: (kind: MachineKind, name?: string) => call<MachineProfile>(() => studio().addMachine(kind, name)),
   selectMachine: (id: string) => call<MachineProfile>(() => studio().selectMachine(id)),
+  catalog: (kind?: MachineKind) => call<CatalogModel[]>(() => studio().catalog(kind) as any),
+  addCatalogMachine: (id: string, name?: string) => call<MachineProfile>(() => studio().addCatalogMachine(id, name) as any),
+  setConnection: (c: Connection, id?: string) => call<MachineProfile>(() => studio().setConnection(c, id) as any),
+  sendJob: (jobId: string, start = true) => call<{ sent: { file: string; started: boolean; where: string; note?: string }[]; machine: string }>(() => studio().sendJob(jobId, start) as any),
   deleteMachine: (id: string) => call<{ deleted: string; active_id: string }>(() => studio().deleteMachine(id)),
   exportData: () => call<Record<string, unknown>>(() => studio().exportData()),
   importData: (data: unknown) => call<{ projects: number; jobs: number }>(() => studio().importData(data)),

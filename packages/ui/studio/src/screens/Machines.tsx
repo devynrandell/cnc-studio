@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { MachineKind, MachineProfile } from "../api/types";
+import type { CatalogModel, ConnMethod, Connection, MachineKind, MachineProfile } from "../api/types";
 import { useApp } from "../state";
 
 const IN = 25.4;
@@ -149,11 +149,101 @@ const SUPPORT: Record<MachineKind, string> = {
   printer: "3D printing is ready on the Make tab: slice designs or STL/OBJ files, download the G-code or send it to Klipper over Wi-Fi.",
 };
 
+const CONN: Record<ConnMethod, { label: string; blurb: string; kinds: MachineKind[] }> = {
+  "usb-grbl": { label: "USB (GRBL / grblHAL)", blurb: "Plug in with a USB cable and run it from the Control screen.", kinds: ["router", "mill", "laser", "plasma"] },
+  "wifi-fluidnc": { label: "Wi-Fi (FluidNC)", blurb: "Connect over Wi-Fi from the Control screen (needs the Wi-Fi bridge).", kinds: ["router", "mill", "laser", "plasma"] },
+  moonraker: { label: "Klipper (Moonraker)", blurb: "Creality K2 / K1 / Ender-3 V3 with Moonraker, Qidi, Sovol, Voron and other Klipper printers.", kinds: ["printer"] },
+  octoprint: { label: "OctoPrint", blurb: "Any printer run by OctoPrint. Needs an API key.", kinds: ["printer"] },
+  prusalink: { label: "PrusaLink", blurb: "Prusa CORE One, MK4, XL, MINI on your network.", kinds: ["printer"] },
+  buildbotics: { label: "Onefinity / Buildbotics (beta)", blurb: "Sends the file to the controller over your network.", kinds: ["router"] },
+  "usb-marlin": { label: "USB (Marlin printer)", blurb: "Print over a USB cable straight from this browser.", kinds: ["printer"] },
+  file: { label: "Download the file", blurb: "No direct link: load the file on the machine yourself.", kinds: ["router", "mill", "laser", "plasma", "printer"] },
+};
+const DEF_PORT: Partial<Record<ConnMethod, number>> = { moonraker: 7125, octoprint: 80, prusalink: 80, buildbotics: 80 };
+
+/** How jobs get to this machine: method, address and sign-in. */
+function ConnectionForm({ machine, onSaved }: { machine: MachineProfile; onSaved: () => void }) {
+  const { showError } = useApp();
+  const kind = machine.kind ?? "router";
+  const [c, setC] = useState<Connection>(machine.connection ?? { method: kind === "printer" ? "file" : "usb-grbl" });
+  const [busy, setBusy] = useState(false);
+  const net = ["moonraker", "octoprint", "prusalink", "buildbotics"].includes(c.method);
+  const save = async () => {
+    setBusy(true);
+    try { await api.setConnection({ ...c, port: net ? c.port ?? DEF_PORT[c.method] : undefined }, machine.id); onSaved(); }
+    catch (e) { showError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div style={{ marginTop: 12 }}>
+      <label className="field"><span>How does it connect?</span>
+        <select className="input" value={c.method} onChange={(e) => setC({ method: e.target.value as ConnMethod })}>
+          {(Object.keys(CONN) as ConnMethod[]).filter((k) => CONN[k].kinds.includes(kind)).map((k) => <option key={k} value={k}>{CONN[k].label}</option>)}
+        </select>
+      </label>
+      <p className="dim small" style={{ margin: "4px 0 8px" }}>{CONN[c.method].blurb}</p>
+      {net && <div className="field-row">
+        <label className="field"><span>Address (IP or name)</span><input className="input" placeholder={c.method === "buildbotics" ? "onefinity.local" : "192.168.1.60"} value={c.host ?? ""} onChange={(e) => setC({ ...c, host: e.target.value })} /></label>
+        <label className="field" style={{ maxWidth: 130 }}><span>Port</span><input className="input" type="number" value={c.port ?? DEF_PORT[c.method] ?? 80} onChange={(e) => setC({ ...c, port: Number(e.target.value) })} /></label>
+      </div>}
+      {c.method === "octoprint" && <label className="field"><span>API key (OctoPrint → Settings → Application Keys)</span><input className="input" type="password" autoComplete="off" value={c.api_key ?? ""} onChange={(e) => setC({ ...c, api_key: e.target.value })} /></label>}
+      {c.method === "prusalink" && <div className="field-row">
+        <label className="field" style={{ maxWidth: 180 }}><span>User</span><input className="input" value={c.user ?? "maker"} onChange={(e) => setC({ ...c, user: e.target.value })} /></label>
+        <label className="field"><span>Password (printer: Settings → Network → PrusaLink)</span><input className="input" type="password" autoComplete="off" value={c.password ?? ""} onChange={(e) => setC({ ...c, password: e.target.value })} /></label>
+      </div>}
+      {net && <p className="dim small">Sending over the network uses the CNC Studio Wi-Fi bridge on this computer (version 1.1 or newer). Keys and passwords stay in your account and go only to the machine.</p>}
+      {machine.kind === "printer" && c.method === "moonraker" && <p className="dim small">Creality K2 Plus: use port 4408. Stock Ender-3 V3 / K1 need Moonraker added first (Creality Helper Script).</p>}
+      <button className="btn primary" disabled={busy} onClick={() => void save()}>Save connection</button>
+    </div>
+  );
+}
+
+/** Pick a model from the catalog: current, popular machines of one type with their specs and how they connect. */
+function CatalogPicker({ kind, busy, onPick, onCustom, onCancel }: { kind: MachineKind; busy: boolean; onPick: (m: CatalogModel) => void; onCustom: () => void; onCancel: () => void }) {
+  const [list, setList] = useState<CatalogModel[] | null>(null);
+  const [q, setQ] = useState("");
+  useEffect(() => { api.catalog(kind).then(setList).catch(() => setList([])); }, [kind]);
+  const shown = (list ?? []).filter((m) => `${m.brand} ${m.model} ${m.controller}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const brands = [...new Set(shown.map((m) => m.brand))];
+  return (
+    <>
+      <h2 style={{ marginTop: 0 }}>Which model is it?</h2>
+      <p className="dim small" style={{ marginTop: 0 }}>Pick yours and its size, power and connection are filled in for you. Specs are from each maker (checked December 2026) — measure anything marked ⚠.</p>
+      <input className="input" placeholder="Search brand or model" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search models" style={{ marginBottom: 10 }} />
+      {!list ? <p className="dim">Loading…</p> : brands.map((b) => (
+        <div key={b} style={{ marginBottom: 12 }}>
+          <h3 style={{ margin: "6px 0" }}>{b}</h3>
+          <div className="catalog-grid">
+            {shown.filter((m) => m.brand === b).map((m) => (
+              <div key={m.id} className="catalog-card">
+                <b>{m.model}</b>{!m.current && <span className="dim small"> · no longer sold</span>}
+                <span className="mono small">{m.travel_mm[0]} × {m.travel_mm[1]} × {m.travel_mm[2]} mm</span>
+                <ul>{m.specs.map((x) => <li key={x}>{x}</li>)}</ul>
+                <span className="small"><span className="dim">Controller:</span> {m.controller}</span>
+                <span className="small"><span className="dim">Connects:</span> {CONN[m.connection].label}</span>
+                {m.check?.length ? <span className="small warn-text">⚠ Check: {m.check.join(", ")}</span> : null}
+                <div className="row" style={{ gap: 8, marginTop: 6 }}>
+                  <button className="btn primary" disabled={busy} onClick={() => onPick(m)}>Add this machine</button>
+                  <a className="small dim" href={m.source} target="_blank" rel="noreferrer">Specs source</a>
+                </div>
+              </div>))}
+          </div>
+        </div>))}
+      {list && !shown.length && <p className="dim">Nothing matches “{q}”.</p>}
+      <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <button className="btn" disabled={busy} onClick={onCustom}>My model isn't listed — set it up myself</button>
+        <button className="btn" onClick={onCancel}>Cancel</button>
+      </div>
+    </>
+  );
+}
+
 export function Machines() {
   const { showError, refreshProfile, refreshHealth, machine: live } = useApp();
   const [data, setData] = useState<{ machines: MachineProfile[]; active_id: string; kinds: Kinds } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [conn, setConn] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pickKind, setPickKind] = useState<MachineKind | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => api.machines().then(setData).catch((e) => showError((e as Error).message)), [showError]);
   useEffect(() => { void load(); }, [load]);
@@ -179,21 +269,27 @@ export function Machines() {
               <div className="row" style={{ gap: 8 }}>
                 {active ? <span className="pill ok"><span className="dot" />Selected</span>
                   : <button className="btn primary" disabled={busy || live.connected} title={live.connected ? "Disconnect first" : undefined} onClick={() => void act(() => api.selectMachine(m.id!))}>Use this machine</button>}
+                <button className="btn" disabled={busy} onClick={() => setConn(conn === m.id ? null : m.id!)}>{conn === m.id ? "Close" : "Connection"}</button>
                 <button className="btn" disabled={busy} onClick={() => setEditing(editing === m.id ? null : m.id!)}>{editing === m.id ? "Close" : "Edit"}</button>
                 {data.machines.length > 1 && <button className="btn" disabled={busy || (active && live.connected)} onClick={() => { if (confirm(`Remove "${m.name}"? Its settings will be deleted.`)) void act(() => api.deleteMachine(m.id!)); }}>Remove</button>}
               </div>
             </div>
+            <div className="dim small" style={{ marginTop: 4 }}>Connects: {m.connection ? CONN[m.connection.method].label + (m.connection.host ? ` · ${m.connection.host}` : "") : "not set"}</div>
+            {conn === m.id && <ConnectionForm machine={m} onSaved={() => { setConn(null); void load(); refreshProfile(); }} />}
             {editing === m.id && <MachineForm machine={m} kinds={data.kinds} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); refreshProfile(); }} />}
           </section>
         );
       })}
       <section className="card">
-        {!adding ? <button className="btn" onClick={() => setAdding(true)}>+ Add a machine</button> : (
+        {pickKind ? <CatalogPicker kind={pickKind} busy={busy} onCancel={() => { setPickKind(null); setAdding(false); }}
+            onPick={(cm) => void act(async () => { await api.addCatalogMachine(cm.id); setPickKind(null); setAdding(false); })}
+            onCustom={() => void act(async () => { const m = await api.addMachine(pickKind); setPickKind(null); setAdding(false); setEditing(m.id!); })} />
+        : !adding ? <button className="btn" onClick={() => setAdding(true)}>+ Add a machine</button> : (
           <>
             <h2 style={{ marginTop: 0 }}>What kind of machine?</h2>
             <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
               {data.kinds.map((k) => (
-                <button key={k.kind} className="quick" disabled={busy} onClick={() => void act(async () => { const m = await api.addMachine(k.kind); setAdding(false); setEditing(m.id!); })}>
+                <button key={k.kind} className="quick" disabled={busy} onClick={() => setPickKind(k.kind)}>
                   <b>{KIND_ICON[k.kind]} {k.label}</b><span>{k.blurb}</span>
                 </button>
               ))}

@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { CamResult, Project, Toolpath } from "../api/types";
 import { GcodeView } from "../components/GcodeView";
 import { CutSim } from "../components/CutSim";
+import { SendPanel } from "../components/SendPanel";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 
@@ -132,6 +133,7 @@ export function PlasmaMake() {
           <p className="dim small">Black: cuts (as wide as the kerf). Yellow: lead-ins, which start in the scrap. Outside edges are cut clockwise and holes counter-clockwise so the clean side of the cut stays on the part.</p>
           {tp && <><h2 style={{ marginTop: 14 }}>Simulate the cut</h2><CutSim data={tp} /></>}
         </section>
+          <SendPanel jobId={mine.job_id} ok={mine.ok} file={mine.programs[0]?.file} />
 
         {adv && <section className="card" style={{ marginTop: 16 }} aria-label="G-code"><h2>G-code <span className="adv-tag">ADVANCED</span></h2><GcodeView programs={mine.programs} jobId={mine.job_id} /></section>}
 

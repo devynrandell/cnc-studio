@@ -40,3 +40,24 @@ test('relays WebSocket lines and SD uploads to the machine', async () => {
   expect(reply).toBe('echo:?')
   ws.close()
 })
+
+test('digest sign-in matches the RFC 2617 example', async () => {
+  const { digestHeader } = await import('./bridge')
+  const h = digestHeader('Digest realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41"',
+    'Mufasa', 'Circle Of Life', 'GET', '/dir/index.html', '0a4f113b')!
+  expect(h).toContain('response="6629fae49393a05397450978507c4ef1"')
+  expect(h).toContain('qop=auth, nc=00000001, cnonce="0a4f113b"')
+  expect(h).toContain('opaque="5ccc069c403ebaf9f0171e9517f40e41"')
+  expect(digestHeader('Basic realm="x"', 'a', 'b', 'GET', '/')).toBeNull()
+})
+
+test('the /http relay refuses other sites, bad paths and methods', async () => {
+  const origin = 'https://cnc-studio--studio.devyn-randell.kinotic.io'
+  const u = (q: string) => `http://127.0.0.1:${bridge.port}/http?${q}`
+  expect((await fetch(u('host=8.8.8.8&path=/api'), { method: 'POST', headers: { Origin: origin } })).status).toBe(400)
+  expect((await fetch(u('host=printer&path=/api'), { method: 'POST' })).status).toBe(403)
+  expect((await fetch(u('host=printer&path=/a b'), { method: 'POST', headers: { Origin: origin } })).status).toBe(400)
+  expect((await fetch(u('host=printer&path=/api'), { method: 'POST', headers: { Origin: origin, 'X-Bridge-Method': 'DELETE' } })).status).toBe(400)
+  const pre = await fetch(u('host=printer'), { method: 'OPTIONS', headers: { Origin: origin } })
+  expect(pre.headers.get('access-control-allow-headers')).toContain('X-Bridge-Digest')
+})

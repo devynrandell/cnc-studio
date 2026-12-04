@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { CamResult, LaserTestResult, Project, Toolpath } from "../api/types";
 import { GcodeView } from "../components/GcodeView";
 import { CutSim } from "../components/CutSim";
+import { SendPanel } from "../components/SendPanel";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 
@@ -145,6 +146,7 @@ export function LaserMake() {
           <img className="zmap" src={mine.preview_url} alt="Simulated laser burn" />
           {tp && <><h2 style={{ marginTop: 14 }}>Simulate the burn</h2><CutSim data={tp} /></>}
         </section>
+          <SendPanel jobId={mine.job_id} ok={mine.ok} file={mine.programs[0]?.file} />
 
         {adv && <section className="card" style={{ marginTop: 16 }} aria-label="G-code"><h2>G-code <span className="adv-tag">ADVANCED</span></h2><GcodeView programs={mine.programs} jobId={mine.job_id} /></section>}
 

@@ -5,6 +5,7 @@ import type { CamResult, Project, Toolpath } from "../api/types";
 import { GcodeView } from "../components/GcodeView";
 import { ToolpathViewer } from "../components/ToolpathViewer";
 import { fmtTime } from "../lib/units";
+import { SendPanel } from "../components/SendPanel";
 import { useApp } from "../state";
 
 const STATUS_ICON = { pass: "✓", warn: "!", fail: "✕" } as const;
@@ -147,6 +148,8 @@ export function PrintMake() {
 }
 
 function SendCard({ res, firmware, go }: { res: CamResult; firmware: string; go: (r: "machine") => void }) {
+  const { profile } = useApp();
+  const hasConn = !!profile?.connection;
   const [host, setHost] = useState(store.get("klipper.host") ?? "");
   const [port, setPort] = useState(Number(store.get("klipper.port") ?? 7125));
   const [start, setStart] = useState(true);
@@ -168,7 +171,7 @@ function SendCard({ res, firmware, go }: { res: CamResult; firmware: string; go:
           <a className={`btn primary big${res.ok ? "" : " disabled"}`} aria-disabled={!res.ok} href={res.ok ? p.download_url : undefined} download={p.file}>Download {p.file}</a>
           <span className="dim small">Copy it to the printer's SD card or USB stick, or open it in OctoPrint.</span>
         </div>
-        <h3 style={{ marginTop: 16 }}>Over Wi-Fi (Klipper: Mainsail / Fluidd){firmware === "klipper" ? "" : <span className="dim small"> — for Klipper printers</span>}</h3>
+        {!hasConn && <><h3 style={{ marginTop: 16 }}>Over Wi-Fi (Klipper: Mainsail / Fluidd){firmware === "klipper" ? "" : <span className="dim small"> — for Klipper printers</span>}</h3>
         <div className="field-row">
           <label className="field"><span>Printer address</span><input className="input" placeholder="mainsailos.local or 192.168.1.60" value={host} onChange={(e) => setHost(e.target.value)} /></label>
           <label className="field" style={{ maxWidth: 140 }}><span>Port</span><input className="input" type="number" value={port} onChange={(e) => setPort(Number(e.target.value))} /></label>
@@ -179,8 +182,9 @@ function SendCard({ res, firmware, go }: { res: CamResult; firmware: string; go:
           <button className="btn" onClick={() => go("machine")}>Wi-Fi bridge help</button>
         </div>
         <p className="dim small">Needs the CNC Studio Wi-Fi Bridge running on this computer. Port 7125 is Moonraker; use 80 if your printer only answers through Mainsail.</p>
-        {msg && <p className="small" role="status">{msg}</p>}
+        {msg && <p className="small" role="status">{msg}</p>}</>}
       </div>
+      <SendPanel jobId={res.job_id} ok={res.ok} file={p.file} printer />
     </section>
   );
 }

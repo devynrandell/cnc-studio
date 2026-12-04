@@ -4,6 +4,7 @@ import type { CamResult, Material, Project, Tool, Toolpath } from "../api/types"
 import { BitIcon } from "../components/BitIcon";
 import { GcodeView } from "../components/GcodeView";
 import { CutSim } from "../components/CutSim";
+import { SendPanel } from "../components/SendPanel";
 import { fmtTime } from "../lib/units";
 import { useApp } from "../state";
 import { LaserMake } from "./LaserMake";
@@ -280,6 +281,7 @@ function CncMake() {
             <img className="zmap" src={mine.preview_url} alt="Simulated result and toolpaths" />
             {tp && <><h2 style={{ marginTop: 14 }}>Simulate the cut</h2><p className="dim small">A virtual run of the whole job on your board, with the real bit and collet. Check it before the real cut.</p><CutSim data={tp} /></>}
           </section>
+          <SendPanel jobId={mine.job_id} ok={mine.ok} file={mine.programs[0]?.file} />
 
           {adv && (
             <section className="card" style={{ marginTop: 16 }} aria-label="G-code">
