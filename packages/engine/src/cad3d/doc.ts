@@ -11,12 +11,21 @@ export type Primitive =
   | { kind: 'tube'; r: number; wall: number; h: number }
 
 interface Base { id: string; name: string; hidden?: boolean; color?: string }
+export type SketchPlane = 'XY' | 'XZ' | 'YZ'
+/** What a pad or revolve does: make a new body, join into an existing one, or cut from it. */
+export type BodyMode = 'new' | 'join' | 'cut'
 export type Feature =
+  | (Base & { type: 'sketch'; plane: SketchPlane; /** along the plane's normal, mm */ offset: number; sketch: Sketch })
+  | (Base & { type: 'pad'; sketch: string; length: number; reversed?: boolean; symmetric?: boolean; mode: BodyMode; target?: string })
+  | (Base & { type: 'pocket'; sketch: string; depth: number; through?: boolean; reversed?: boolean; target: string })
+  | (Base & { type: 'revolve'; sketch: string; /** 'h' sketch X axis, 'v' sketch Y axis, or a construction line id */ axis: string; angle: number; mode: BodyMode; target?: string })
   | (Base & { type: 'primitive'; prim: Primitive; place: Place })
   | (Base & { type: 'import'; format: 'step' | 'stl'; filename: string; /** the original file, base64 */ data: string; place: Place; scale?: number })
   | (Base & { type: 'boolean'; op: 'union' | 'cut' | 'intersect'; target: string; tools: string[] })
 
 export interface Doc3D { version: 1; units: 'mm'; features: Feature[] }
+
+import { validateSketch, type Sketch } from './sketch'
 
 export class Cad3DError extends Error { constructor(m: string) { super(m); this.name = 'Cad3DError' } }
 
@@ -36,12 +45,17 @@ const vec = (v: unknown, lo: number, hi: number, what: string) => {
   v.forEach((x, i) => num(x, lo, hi, `${what} ${'XYZ'[i]}`))
 }
 
+/** Does this feature make a new body (rather than change one, or being a sketch)? */
+export const makesBody = (f: Feature) => f.type === 'primitive' || f.type === 'import' || ((f.type === 'pad' || f.type === 'revolve') && f.mode === 'new')
+/** The body a feature changes, if it changes one. */
+export const changesBody = (f: Feature): string | null => (f.type === 'boolean' || f.type === 'pocket' ? f.target : (f.type === 'pad' || f.type === 'revolve') && f.mode !== 'new' ? f.target ?? null : null)
+
 /** Bodies that exist after the whole feature list (ids of the features that made them). */
 export function liveBodies(doc: Doc3D): string[] {
   const live: string[] = []
   for (const f of doc.features) {
     if (f.type === 'boolean') for (const t of f.tools) { const i = live.indexOf(t); if (i >= 0) live.splice(i, 1) }
-    else live.push(f.id)
+    else if (makesBody(f)) live.push(f.id)
   }
   return live
 }
@@ -51,7 +65,7 @@ export function validateDoc(doc: unknown): Doc3D {
   const d = doc as Doc3D
   if (!d || d.version !== 1 || !Array.isArray(d.features)) throw new Cad3DError('That is not a CNC Studio 3D document.')
   if (d.features.length > 500) throw new Cad3DError('A 3D part can have up to 500 features.')
-  const seen = new Set<string>(), live = new Set<string>()
+  const seen = new Set<string>(), live = new Set<string>(), sketches = new Set<string>()
   let bytes = 0
   for (const f of d.features) {
     if (!f || typeof f.id !== 'string' || !/^[\w-]{1,40}$/.test(f.id) || seen.has(f.id)) throw new Cad3DError('Every feature needs its own id.')
@@ -59,6 +73,24 @@ export function validateDoc(doc: unknown): Doc3D {
     seen.add(f.id)
     if (f.type === 'primitive' || f.type === 'import') {
       vec(f.place?.at, -1e5, 1e5, `${f.name}: position`); vec(f.place?.rot, -3600, 3600, `${f.name}: rotation`)
+    }
+    if (f.type === 'sketch') {
+      if (!['XY', 'XZ', 'YZ'].includes(f.plane)) throw new Cad3DError(`${f.name}: choose the XY, XZ or YZ plane.`)
+      num(f.offset, -1e5, 1e5, `${f.name}: offset`)
+      try { validateSketch(f.sketch) } catch (e) { throw new Cad3DError(`${f.name}: ${(e as Error).message}`) }
+      sketches.add(f.id)
+      continue
+    }
+    if (f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve') {
+      if (!sketches.has(f.sketch)) throw new Cad3DError(`${f.name}: its sketch no longer exists.`)
+      if (f.type === 'pad') num(f.length, 0.001, 1e5, `${f.name}: length`)
+      if (f.type === 'pocket' && !f.through) num(f.depth, 0.001, 1e5, `${f.name}: depth`)
+      if (f.type === 'revolve') num(f.angle, 0.01, 360, `${f.name}: angle`)
+      const mode = f.type === 'pocket' ? 'cut' : f.mode
+      if (!['new', 'join', 'cut'].includes(mode)) throw new Cad3DError(`${f.name}: unknown mode.`)
+      if (mode !== 'new' && (!f.target || !live.has(f.target))) throw new Cad3DError(`${f.name}: choose the body it ${mode === 'cut' ? 'cuts into' : 'joins'}.`)
+      if (mode === 'new') live.add(f.id)
+      continue
     }
     if (f.type === 'primitive') {
       const p = f.prim, L = 1e5
@@ -98,7 +130,8 @@ export function deleteFeature(doc: Doc3D, id: string): Doc3D {
   const features: Feature[] = []
   for (const f of doc.features) {
     if (gone.has(f.id)) continue
-    if (f.type === 'boolean' && (gone.has(f.target) || f.tools.some(t => gone.has(t)))) { gone.add(f.id); continue }
+    const uses = f.type === 'boolean' ? [f.target, ...f.tools] : f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve' ? [f.sketch, ...(f.target ? [f.target] : [])] : []
+    if (uses.some(u => gone.has(u))) { gone.add(f.id); continue }
     features.push(f)
   }
   return { ...doc, features }

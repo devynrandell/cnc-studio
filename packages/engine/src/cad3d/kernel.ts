@@ -2,7 +2,8 @@
 // The replicad module is passed in after its WebAssembly kernel has been loaded (see initKernel), so the 22 MB kernel only
 // loads when someone opens the 3D CAD tab.
 import type * as Replicad from 'replicad'
-import { Cad3DError, liveBodies, validateDoc, type Doc3D, type Feature, type Place } from './doc'
+import { Cad3DError, liveBodies, validateDoc, type Doc3D, type Feature, type Place, type SketchPlane } from './doc'
+import { sketchProfiles, SketchError, type Loop, type Sketch } from './sketch'
 
 type R = typeof Replicad
 type Shape = any
@@ -22,8 +23,10 @@ const b64ToBytes = (b: string) => { const s = atob(b); const u = new Uint8Array(
 /** OpenCASCADE errors come through as opaque objects: turn them into something a person can act on. */
 function why(e: unknown, f: Feature): Cad3DError {
   if (e instanceof Cad3DError) return e
+  if (e instanceof SketchError) return new Cad3DError(`'${f.name}': ${e.message}`)
   const m = e instanceof Error ? e.message : ''
-  const hint = f.type === 'boolean' ? 'Check the bodies actually touch or overlap.' : f.type === 'import' ? 'The file may be damaged or not a solid.' : 'Check its sizes.'
+  const hint = f.type === 'boolean' || f.type === 'pocket' ? 'Check the bodies actually touch or overlap.' : f.type === 'import' ? 'The file may be damaged or not a solid.'
+    : f.type === 'revolve' ? 'The outline must not cross the axis.' : 'Check its sizes.'
   return new Cad3DError(`'${f.name}' could not be built. ${hint}${m && !/^\d+$/.test(m) ? ` (${m.slice(0, 120)})` : ''}`)
 }
 
@@ -42,6 +45,54 @@ function revolve(R: R, pts: [number, number][]): Shape {
   let d: any = R.draw(pts[0]!)
   for (const p of pts.slice(1)) d = d.lineTo(p)
   return d.close().sketchOnPlane('XZ').revolve([0, 0, 1])
+}
+
+// ------------------------------------------------------------------------------------------------ sketches
+export interface PlaneBasis { o: [number, number, number]; x: [number, number, number]; y: [number, number, number]; z: [number, number, number] }
+const v3 = (v: any): [number, number, number] => [v.x, v.y, v.z]
+export function planeBasis(name: SketchPlane, offset: number): PlaneBasis {
+  const p: any = kernel().makePlane(name, offset)
+  return { o: v3(p.origin), x: v3(p.xDir), y: v3(p.yDir), z: v3(p.zDir) }
+}
+const toWorld = (b: PlaneBasis, u: number, v: number): [number, number, number] => [0, 1, 2].map(i => b.o[i]! + u * b.x[i]! + v * b.y[i]!) as [number, number, number]
+
+function loopDrawing(R: R, l: Loop): any {
+  if (l.kind === 'circle') return R.drawCircle(l.r).translate(l.c[0], l.c[1])
+  let pen: any = R.draw(l.segs[0]!.a)
+  for (const sg of l.segs) pen = sg.kind === 'line' ? pen.lineTo(sg.b) : pen.threePointsArcTo(sg.b, sg.mid)
+  return pen.close()
+}
+/** The sketch's closed outlines as one 2D drawing (outlines joined, holes cut). */
+function sketchDrawing(R: R, sk: Sketch): any {
+  const profiles = sketchProfiles(sk)
+  let all: any = null
+  for (const pr of profiles) {
+    let d = loopDrawing(R, pr.outer)
+    for (const h of pr.holes) d = d.cut(loopDrawing(R, h))
+    all = all ? all.fuse(d) : d
+  }
+  return all
+}
+/** Every sketch line in 3D (construction included), for drawing the sketch in the 3D view. */
+function sketchLines(sk: Sketch, b: PlaneBasis): { lines: Float32Array; construction: Float32Array } {
+  const pts = new Map(sk.points.map(p => [p.id, p]))
+  const L: number[] = [], C: number[] = []
+  const seg = (out: number[], u0: number, v0: number, u1: number, v1: number) => out.push(...toWorld(b, u0, v0), ...toWorld(b, u1, v1))
+  for (const g of sk.geoms) {
+    const out = g.construction ? C : L
+    if (g.kind === 'line') { const a = pts.get(g.p1)!, c = pts.get(g.p2)!; seg(out, a.x, a.y, c.x, c.y); continue }
+    const c = pts.get(g.c)!
+    let a0 = 0, a1 = 2 * Math.PI, r = 0
+    if (g.kind === 'circle') r = g.r
+    else {
+      const st = pts.get(g.s)!, e = pts.get(g.e)!
+      r = Math.hypot(st.x - c.x, st.y - c.y); a0 = Math.atan2(st.y - c.y, st.x - c.x); a1 = Math.atan2(e.y - c.y, e.x - c.x)
+      while (a1 <= a0) a1 += 2 * Math.PI
+    }
+    const n = Math.max(8, Math.ceil(((a1 - a0) / (2 * Math.PI)) * 64))
+    for (let i = 0; i < n; i++) { const t0 = a0 + ((a1 - a0) * i) / n, t1 = a0 + ((a1 - a0) * (i + 1)) / n; seg(out, c.x + r * Math.cos(t0), c.y + r * Math.sin(t0), c.x + r * Math.cos(t1), c.y + r * Math.sin(t1)) }
+  }
+  return { lines: Float32Array.from(L), construction: Float32Array.from(C) }
 }
 
 /** Imported shapes are kept between rebuilds (key = feature id + file size + scale) so editing other features stays quick. */
@@ -77,7 +128,8 @@ export interface BodyMesh {
   vertices: Float32Array; normals: Float32Array; triangles: Uint32Array; edges: Float32Array
   bbox: [number, number, number, number, number, number]; volume_mm3: number
 }
-export interface BuildResult { bodies: BodyMesh[]; errors: { id: string; message: string }[]; ms: number }
+export interface SketchWire { id: string; name: string; basis: PlaneBasis; lines: Float32Array; construction: Float32Array }
+export interface BuildResult { bodies: BodyMesh[]; sketches: SketchWire[]; errors: { id: string; message: string }[]; ms: number }
 
 /** Evaluate the feature list. A feature that fails is reported and skipped; the rest still builds. */
 export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Shape>; errors: { id: string; message: string }[] }> {
@@ -85,8 +137,44 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
   validateDoc(doc)
   const shapes = new Map<string, Shape>()
   const errors: { id: string; message: string }[] = []
+  const sketches = new Map<string, Extract<Feature, { type: 'sketch' }>>()
+  const bboxDiag = (sh: Shape) => { const [[a, b, c], [d, e, g]] = sh.boundingBox.bounds; return Math.hypot(d - a, e - b, g - c) }
   for (const f of doc.features) {
     try {
+      if (f.type === 'sketch') { sketches.set(f.id, f); continue }
+      if (f.type === 'pad' || f.type === 'pocket' || f.type === 'revolve') {
+        const skf = sketches.get(f.sketch)
+        if (!skf) throw new Cad3DError(`'${f.name}': its sketch is missing.`)
+        let drawing: any
+        try { drawing = sketchDrawing(R, skf.sketch) } catch (e) { throw new Cad3DError(`'${f.name}' can't use '${skf.name}': ${(e as Error).message}`) }
+        const target = f.type === 'pocket' || f.mode !== 'new' ? shapes.get(f.target!) : null
+        if ((f.type === 'pocket' || f.mode !== 'new') && !target) throw new Cad3DError(`'${f.name}': the body it changes failed to build.`)
+        let solid: Shape
+        if (f.type === 'pad') {
+          const start = skf.offset + (f.symmetric ? -f.length / 2 : f.reversed ? -f.length : 0)
+          solid = drawing.sketchOnPlane(skf.plane, start).extrude(f.length)
+        } else if (f.type === 'pocket') {
+          const d = f.through ? bboxDiag(target) * 2 + 10 : f.depth
+          solid = drawing.sketchOnPlane(skf.plane, skf.offset + (f.reversed ? 0 : -d)).extrude(d)
+        } else {
+          const b = planeBasis(skf.plane, skf.offset)
+          let origin = b.o, dir = f.axis === 'v' ? b.y : b.x
+          if (f.axis !== 'h' && f.axis !== 'v') {
+            const ln = skf.sketch.geoms.find(g => g.id === f.axis)
+            if (!ln || ln.kind !== 'line') throw new Cad3DError(`'${f.name}': its axis line is missing from the sketch.`)
+            const pts = new Map(skf.sketch.points.map(p => [p.id, p]))
+            const p1 = pts.get(ln.p1)!, p2 = pts.get(ln.p2)!
+            origin = toWorld(b, p1.x, p1.y)
+            const q2 = toWorld(b, p2.x, p2.y)
+            dir = [q2[0] - origin[0], q2[1] - origin[1], q2[2] - origin[2]]
+          }
+          solid = drawing.sketchOnPlane(skf.plane, skf.offset).revolve(dir, { origin, angle: f.angle })
+        }
+        const mode = f.type === 'pocket' ? 'cut' : f.mode
+        if (mode === 'new') shapes.set(f.id, solid)
+        else shapes.set(f.target!, mode === 'join' ? target.fuse(solid) : target.cut(solid))
+        continue
+      }
       if (f.type === 'boolean') {
         const target = shapes.get(f.target)
         const tools = f.tools.map(t => shapes.get(t)).filter(Boolean)
@@ -99,6 +187,14 @@ export async function buildShapes(doc: Doc3D): Promise<{ shapes: Map<string, Sha
     } catch (e) { errors.push({ id: f.id, message: why(e, f).message }) }
   }
   return { shapes, errors }
+}
+
+/** Sketches as 3D lines for the viewer. */
+export function sketchWires(doc: Doc3D) {
+  return doc.features.filter((f): f is Extract<Feature, { type: 'sketch' }> => f.type === 'sketch' && !f.hidden).map(f => {
+    const b = planeBasis(f.plane, f.offset)
+    return { id: f.id, name: f.name, basis: b, ...sketchLines(f.sketch, b) }
+  })
 }
 
 export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft'): Promise<BuildResult> {
@@ -122,7 +218,9 @@ export async function buildDoc(doc: Doc3D, quality: 'draft' | 'fine' = 'draft'):
         edges: Float32Array.from(e.lines), bbox: [x0, y0, z0, x1, y1, z1], volume_mm3: Math.round(vol * 100) / 100 })
     } catch (e) { errors.push({ id, message: `'${f.name}' could not be shown (${e instanceof Error ? e.message : 'meshing failed'}).` }) }
   }
-  return { bodies, errors, ms: Date.now() - t0 }
+  let sketches: SketchWire[] = []
+  try { sketches = sketchWires(doc) } catch { /* drawn next time */ }
+  return { bodies, sketches, errors, ms: Date.now() - t0 }
 }
 
 /** STEP or STL of the chosen bodies (all visible ones by default). */

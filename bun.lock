@@ -30,6 +30,7 @@
       "name": "@cnc-studio/engine",
       "version": "0.1.0",
       "dependencies": {
+        "@salusoft89/planegcs": "1.3.0",
         "clipper-lib": "^6.4.2",
         "dxf-parser": "^1.1.2",
         "earcut": "^3.0.1",
@@ -54,6 +55,7 @@
         "@kinotic-ai/app-api": "catalog:",
         "@kinotic-ai/core": "catalog:",
         "@kinotic-ai/persistence": "catalog:",
+        "@salusoft89/planegcs": "1.3.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "replicad": "1.2.1",
@@ -555,6 +557,8 @@
     "@rollup/rollup-win32-x64-gnu": ["@rollup/rollup-win32-x64-gnu@4.69.3", "", { "os": "win32", "cpu": "x64" }, "sha512-IpRuzCYcIfSNxcqHertICkJ7JSHM74TeN5lGleOE1jGK9dPphyIB2EfFud/8oZRrt3CVd3z10UIRzLJQflnVcg=="],
 
     "@rollup/rollup-win32-x64-msvc": ["@rollup/rollup-win32-x64-msvc@4.69.3", "", { "os": "win32", "cpu": "x64" }, "sha512-dyv+ETPjCDTn03T5ZAnk+OvB+4+yg1onKgTb7jjv9LQ8KEwcvUkZmIPtNTdreULsKX0Amaod6C2W1iSFseTiwQ=="],
+
+    "@salusoft89/planegcs": ["@salusoft89/planegcs@1.3.0", "", {}, "sha512-ugIkFCPnKRK1Yed+5297S/RmmfgEhIp5Xxx8PYhgfbcS+AxYV3chZ8LMGlEbEqrkbK6fwmNVLtEpLFq5KDl2lw=="],
 
     "@simple-git/args-pathspec": ["@simple-git/args-pathspec@1.0.4", "", {}, "sha512-EtMX6XjRWSastG2SdkmSQByPtJ9dx/NIjnHbpQPCYt62j4RmSx5rgLTGpw0YCjF5h191gZOmBfheOT23cRSFdw=="],
 

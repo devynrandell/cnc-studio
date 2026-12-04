@@ -298,3 +298,22 @@ button:not(.core-btn) { border-radius: 0; }
 .cad3d-v3 .field span { font-size: 12px; }
 .cad3d-propform { display: grid; gap: 6px; }
 @media (max-width: 1100px) { .cad3d-body { grid-template-columns: 1fr; } .cad3d-tree, .cad3d-props { max-height: none; } .cad3d-view { min-height: 360px; } }
+
+/* ---------- sketcher ---------- */
+.sketcher { display: flex; flex-direction: column; flex: 1; min-height: 520px; border: 1px solid var(--line, #22313f); }
+.sketcher-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 8px; border-bottom: 1px solid var(--line, #22313f); }
+.sketcher-bar .btn { padding: 6px 10px; min-height: 34px; font-size: 13px; }
+.sketcher-title { font-family: Rajdhani, sans-serif; font-size: 18px; }
+.sketcher-status { margin-left: auto; font-size: 13px; padding: 4px 8px; border: 1px solid #2c4a66; }
+.sketcher-status.full { color: #7fe08a; border-color: #3c7a46; }
+.sketcher-status.bad { color: #ff8a8a; border-color: #7a3c3c; }
+.sketcher-body { display: grid; grid-template-columns: 210px 1fr; flex: 1; min-height: 0; }
+.sketcher-side { padding: 8px; overflow: auto; border-right: 1px solid var(--line, #22313f); }
+.sketcher-side h4 { margin: 8px 0 4px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: #8fb3d0; }
+.sketcher-btns { display: grid; gap: 3px; }
+.sketcher-btns .btn { padding: 4px 8px; min-height: 30px; font-size: 12px; text-align: left; justify-content: flex-start; }
+.sketcher-canvas { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.sketcher-canvas svg { flex: 1; width: 100%; min-height: 440px; background: #0b1016; touch-action: none; user-select: none; }
+.sketcher-hint { padding: 4px 8px; border-top: 1px solid var(--line, #22313f); min-height: 26px; }
+.sk-dim { cursor: pointer; }
+@media (max-width: 900px) { .sketcher-body { grid-template-columns: 1fr; } .sketcher-side { border-right: 0; border-bottom: 1px solid var(--line, #22313f); } }

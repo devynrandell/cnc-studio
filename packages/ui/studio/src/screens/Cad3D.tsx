@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PRIM_DEFAULT, PRIM_LABEL, deleteFeature, emptyDoc, liveBodies, type BodyMesh, type Doc3D, type Feature, type Primitive, type Vec3 } from "@cnc-studio/engine";
+import { PRIM_DEFAULT, PRIM_LABEL, deleteFeature, emptyDoc, emptySketch, liveBodies, type BodyMesh, type Doc3D, type Feature, type Gcs, type Primitive, type Sketch, type SketchPlane, type SketchWire, type Vec3 } from "@cnc-studio/engine";
 import { api } from "../api/client";
 import type { Project } from "../api/types";
 import { Cad3DView } from "../components/Cad3DView";
+import { SketchEditor } from "../components/SketchEditor";
+import { sketchSolver } from "../cad3d/solver";
 import { kernel3d } from "../cad3d/kernel";
 import { queuePrintFile } from "./PrintMake";
 import { useApp } from "../state";
@@ -15,6 +17,9 @@ const download = (bytes: Uint8Array, name: string, type: string) => {
 };
 const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2)).replace(/\.?0+$/, "");
 const OP_LABEL = { union: "Join", cut: "Cut", intersect: "Keep overlap" } as const;
+const PLANE_LABEL: Record<SketchPlane, string> = { XY: "XY (top)", XZ: "XZ (front)", YZ: "YZ (side)" };
+const ICON: Record<Feature["type"], string> = { primitive: "■", import: "⇩", boolean: "⊕", sketch: "✎", pad: "▲", pocket: "▼", revolve: "↻" };
+type SketchF = Extract<Feature, { type: "sketch" }>;
 
 /** Advanced: the full 3D CAD workspace (OpenCASCADE). Stage 1: solids, import, booleans, move/rotate, STEP/STL out, print. */
 export function Cad3D() {
@@ -58,6 +63,10 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const [future, setFuture] = useState<Doc3D[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   const [bodies, setBodies] = useState<BodyMesh[]>([]);
+  const [wires, setWires] = useState<SketchWire[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [gcs, setGcs] = useState<Gcs | null>(null);
+  const [plane, setPlane] = useState<SketchPlane>("XY");
   const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
   const [kstate, setKstate] = useState(kernel3d.start());
   const [busy, setBusy] = useState(false);
@@ -82,7 +91,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
       try {
         const r = await kernel3d.build(doc);
         if (stale) return;
-        setBodies(r.bodies); setErrors(r.errors);
+        setBodies(r.bodies); setWires(r.sketches ?? []); setErrors(r.errors);
         if (firstBuild.current && r.bodies.length) { firstBuild.current = false; setFitKey((k) => k + 1); }
       } catch (e) { if (!stale) setErrors([{ id: "", message: (e as Error).message }]); }
     }, 120);
@@ -111,6 +120,30 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
     setDoc({ ...doc, features: [...doc.features, f] }); setSel([f.id]);
     if (!bodies.length) setTimeout(() => setFitKey((x) => x + 1), 400);
   };
+  const lastBody = () => live[live.length - 1];
+  const newSketch = () => {
+    const n = doc.features.filter((f) => f.type === "sketch").length + 1;
+    const f: Feature = { id: uid(), name: `Sketch ${n}`, type: "sketch", plane, offset: 0, sketch: emptySketch() };
+    setDoc({ ...doc, features: [...doc.features, f] }); setSel([f.id]); openSketch(f.id);
+  };
+  const openSketch = (id: string) => {
+    setMsg(null);
+    sketchSolver().then((g) => { setGcs(g); setEditing(id); }, () => setMsg("The sketch solver could not start in this browser."));
+  };
+  const fromSketch = (type: "pad" | "pocket" | "revolve") => {
+    const sk = focus?.type === "sketch" ? focus : null;
+    if (!sk) { setMsg("Select a sketch first."); return; }
+    const target = lastBody();
+    if (type === "pocket" && !target) { setMsg("A pocket cuts into a body — make a body first (for example Pad a sketch)."); return; }
+    const n = doc.features.filter((f) => f.type === type).length + 1;
+    const name = `${type === "pad" ? "Pad" : type === "pocket" ? "Pocket" : "Revolve"} ${n}`;
+    const f: Feature = type === "pad" ? { id: uid(), name, type, sketch: sk.id, length: 10, mode: target ? "join" : "new", target }
+      : type === "pocket" ? { id: uid(), name, type, sketch: sk.id, depth: 5, target: target! }
+      : { id: uid(), name, type, sketch: sk.id, axis: "v", angle: 360, mode: "new" };
+    // the sketch is used up: hide it like FreeCAD does
+    setDoc({ ...doc, features: [...doc.features.map((x) => (x.id === sk.id ? { ...x, hidden: true } : x)), f] }); setSel([f.id]);
+    if (!bodies.length) setTimeout(() => setFitKey((x) => x + 1), 500);
+  };
   const importFile = async (file: File) => {
     const ext = file.name.toLowerCase().split(".").pop();
     const format = ext === "step" || ext === "stp" ? "step" : ext === "stl" ? "stl" : null;
@@ -129,9 +162,9 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
   const remove = () => { let d = doc; for (const id of sel) d = deleteFeature(d, id); setDoc(d); setSel([]); };
   const toggleHide = (id: string) => { const f = byId.get(id); if (f) replace({ ...f, hidden: !f.hidden }); };
   const duplicate = () => {
-    const f = focus; if (!f || f.type === "boolean") return;
+    const f = focus; if (!f || (f.type !== "primitive" && f.type !== "import" && f.type !== "sketch")) return;
     const c = { ...structuredClone(f), id: uid(), name: `${f.name} copy` } as Feature;
-    if (c.type !== "boolean") c.place.at = [c.place.at[0] + 10, c.place.at[1] + 10, c.place.at[2]];
+    if (c.type === "primitive" || c.type === "import") c.place.at = [c.place.at[0] + 10, c.place.at[1] + 10, c.place.at[2]];
     setDoc({ ...doc, features: [...doc.features, c] }); setSel([c.id]);
   };
   const doExport = async (format: "step" | "stl") => {
@@ -178,6 +211,14 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
         <input className="input cad3d-name" aria-label="Part name" value={name} onChange={(e) => { setName(e.target.value); setSaved("unsaved"); }} />
         <span className="dim small" role="status">{saved === "saved" ? "Saved" : saved === "saving" ? "Saving…" : "Unsaved changes"}</span>
         <div className="cad3d-tools" role="toolbar" aria-label="3D tools">
+          <span className="cad3d-group">
+            <select className="input" aria-label="Sketch plane" value={plane} onChange={(e) => setPlane(e.target.value as SketchPlane)} style={{ width: "auto", minHeight: 36 }}>
+              {(Object.keys(PLANE_LABEL) as SketchPlane[]).map((p) => <option key={p} value={p}>{PLANE_LABEL[p]}</option>)}</select>
+            <button className="btn primary" disabled={kstate !== "ready"} onClick={newSketch}>New sketch</button>
+            <button className="btn" disabled={focus?.type !== "sketch"} onClick={() => fromSketch("pad")} title="Extrude the selected sketch into a solid">Pad</button>
+            <button className="btn" disabled={focus?.type !== "sketch" || !live.length} onClick={() => fromSketch("pocket")} title="Cut the selected sketch into a body">Pocket</button>
+            <button className="btn" disabled={focus?.type !== "sketch"} onClick={() => fromSketch("revolve")} title="Spin the selected sketch around an axis">Revolve</button>
+          </span>
           <span className="cad3d-group">{(Object.keys(PRIM_LABEL) as Primitive["kind"][]).map((k) => <button key={k} className="btn" disabled={kstate !== "ready"} onClick={() => addPrim(k)}>{PRIM_LABEL[k]}</button>)}</span>
           <span className="cad3d-group">
             <input ref={fileIn} type="file" accept=".step,.stp,.stl" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importFile(f); }} />
@@ -185,7 +226,7 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
           </span>
           <span className="cad3d-group">{(["union", "cut", "intersect"] as const).map((op) => <button key={op} className="btn" disabled={sel.filter((id) => live.includes(id)).length < 2} onClick={() => combine(op)} title={op === "cut" ? "Cut the other selected bodies out of the first" : op === "union" ? "Join the selected bodies into the first" : "Keep only where the selected bodies overlap"}>{OP_LABEL[op]}</button>)}</span>
           <span className="cad3d-group">
-            <button className="btn" disabled={!focus || focus.type === "boolean"} onClick={duplicate}>Duplicate</button>
+            <button className="btn" disabled={!focus || !["primitive", "import", "sketch"].includes(focus.type)} onClick={duplicate}>Duplicate</button>
             <button className="btn" disabled={!sel.length} onClick={remove}>Delete</button>
             <button className="btn" disabled={!past.length} onClick={undo} aria-label="Undo">↶</button>
             <button className="btn" disabled={!future.length} onClick={redo} aria-label="Redo">↷</button>
@@ -206,13 +247,15 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
           <ul>
             {doc.features.map((f) => {
               const isBody = live.includes(f.id), on = sel.includes(f.id), err = errOf(f.id);
-              const label = f.type === "boolean" ? `${OP_LABEL[f.op]}: ${byId.get(f.target)?.name ?? "?"} with ${f.tools.map((t) => byId.get(t)?.name ?? "?").join(", ")}` : f.name;
+              const used = !isBody && (f.type === "primitive" || f.type === "import");
+              const label = f.type === "boolean" ? `${OP_LABEL[f.op]}: ${byId.get(f.target)?.name ?? "?"} with ${f.tools.map((t) => byId.get(t)?.name ?? "?").join(", ")}`
+                : f.type === "pad" || f.type === "pocket" || f.type === "revolve" ? `${f.name} (${byId.get(f.sketch)?.name ?? "?"}${f.type === "pocket" || f.mode !== "new" ? ` → ${byId.get(f.target ?? "")?.name ?? "?"}` : ""})` : f.name;
               return (
-                <li key={f.id} className={`${on ? "on" : ""}${isBody || f.type === "boolean" ? "" : " used"}${err ? " bad" : ""}`}>
-                  <button className="cad3d-node" onClick={(e) => setSel(e.shiftKey || e.metaKey || e.ctrlKey ? (on ? sel.filter((x) => x !== f.id) : [...sel, f.id]) : [f.id])} title={err ?? label}>
-                    <span className="mono dim small">{f.type === "boolean" ? "⊕" : f.type === "import" ? "⇩" : "■"}</span> {label}{err && " ⚠"}
+                <li key={f.id} className={`${on ? "on" : ""}${used ? " used" : ""}${err ? " bad" : ""}`}>
+                  <button className="cad3d-node" onDoubleClick={() => { if (f.type === "sketch") openSketch(f.id); }} onClick={(e) => setSel(e.shiftKey || e.metaKey || e.ctrlKey ? (on ? sel.filter((x) => x !== f.id) : [...sel, f.id]) : [f.id])} title={err ?? label}>
+                    <span className="mono dim small">{ICON[f.type]}</span> {label}{err && " ⚠"}
                   </button>
-                  {isBody && <button className="chip" aria-label={f.hidden ? `Show ${f.name}` : `Hide ${f.name}`} onClick={() => toggleHide(f.id)}>{f.hidden ? "◌" : "◉"}</button>}
+                  {(isBody || f.type === "sketch") && <button className="chip" aria-label={f.hidden ? `Show ${f.name}` : `Hide ${f.name}`} onClick={() => toggleHide(f.id)}>{f.hidden ? "◌" : "◉"}</button>}
                 </li>
               );
             })}
@@ -221,17 +264,23 @@ function Workspace({ project, printer, goMake }: { project: Project; printer: bo
         </aside>
 
         <div className="cad3d-main">
-          <Cad3DView bodies={bodies} selected={sel} fitKey={fitKey} onSnapshot={onSnapshot}
+          {editing && gcs && byId.get(editing)?.type === "sketch" ? (
+            <SketchEditor key={editing} gcs={gcs} sketch={(byId.get(editing) as SketchF).sketch} title={`${byId.get(editing)!.name} — ${PLANE_LABEL[(byId.get(editing) as SketchF).plane]}`}
+              onChange={(sk: Sketch) => { const f = byId.get(editing) as SketchF; if (f) replace({ ...f, sketch: sk }); }}
+              onClose={() => setEditing(null)} />
+          ) : <>
+          <Cad3DView bodies={bodies} sketches={wires} selected={sel} fitKey={fitKey} onSnapshot={onSnapshot}
             onSelect={(id, add) => setSel(id ? (add ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : [id]) : [])} />
           <div className="row small dim" style={{ gap: 14, marginTop: 6, flexWrap: "wrap" }}>
             <button className="chip" onClick={() => setFitKey((k) => k + 1)}>Fit all</button>
             {selBodies.map((b) => <span key={b.id}><b>{b.name}</b>: {fmt(b.bbox[3] - b.bbox[0])} × {fmt(b.bbox[4] - b.bbox[1])} × {fmt(b.bbox[5] - b.bbox[2])} mm{b.volume_mm3 ? ` · ${fmt(b.volume_mm3 / 1000)} cm³` : ""}</span>)}
           </div>
+          </>}
         </div>
 
         <aside className="cad3d-props card" aria-label="Properties">
           <h3>Properties</h3>
-          {!focus ? <p className="dim small">Select something to change it.</p> : <Props f={focus} onChange={replace} error={errOf(focus.id)} names={byId} />}
+          {!focus ? <p className="dim small">Select something to change it.</p> : <Props f={focus} onChange={replace} error={errOf(focus.id)} names={byId} live={live} onEditSketch={openSketch} />}
         </aside>
       </div>
     </div>
@@ -249,7 +298,13 @@ function V3({ label, value, onChange, min, step = 1 }: { label: string; value: V
     <N key={a} label={a} value={value[i]!} min={min} step={step} onChange={(v) => { const n = [...value] as Vec3; n[i] = v; onChange(n); }} />))}</div></div>;
 }
 
-function Props({ f, onChange, error, names }: { f: Feature; onChange: (f: Feature) => void; error?: string; names: Map<string, Feature> }) {
+function Props({ f, onChange, error, names, live, onEditSketch }: { f: Feature; onChange: (f: Feature) => void; error?: string; names: Map<string, Feature>; live: string[]; onEditSketch: (id: string) => void }) {
+  const targetPick = (value: string | undefined, set: (t: string) => void, label: string) => (
+    <label className="field"><span>{label}</span><select className="input" value={value ?? ""} onChange={(e) => set(e.target.value)}>
+      <option value="" disabled>Choose a body</option>
+      {live.filter((id) => id !== f.id).map((id) => <option key={id} value={id}>{names.get(id)?.name ?? id}</option>)}</select></label>);
+  const Check = ({ label, value, set }: { label: string; value: boolean; set: (v: boolean) => void }) => (
+    <label className="small" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 36 }}><input type="checkbox" checked={value} onChange={(e) => set(e.target.checked)} style={{ width: 20, height: 20, flex: "none" }} /><span>{label}</span></label>);
   return (
     <div className="cad3d-propform">
       <label className="field"><span>Name</span><input className="input" value={f.name} maxLength={80} onChange={(e) => onChange({ ...f, name: e.target.value })} /></label>
@@ -270,7 +325,41 @@ function Props({ f, onChange, error, names }: { f: Feature; onChange: (f: Featur
         <N label="Scale" value={f.scale ?? 1} min={0.0001} step={0.1} onChange={(scale) => onChange({ ...f, scale })} />
         <p className="small dim">Tip: a file drawn in inches imports 25.4× too small — set the scale to 25.4.</p>
       </>}
-      {f.type !== "boolean" && <>
+      {f.type === "sketch" && <>
+        <label className="field"><span>Plane</span><select className="input" value={f.plane} onChange={(e) => onChange({ ...f, plane: e.target.value as SketchPlane })}>
+          {(Object.keys(PLANE_LABEL) as SketchPlane[]).map((p) => <option key={p} value={p}>{PLANE_LABEL[p]}</option>)}</select></label>
+        <N label="Offset from the plane (mm)" value={f.offset} onChange={(offset) => onChange({ ...f, offset })} />
+        <button className="btn primary" onClick={() => onEditSketch(f.id)}>Edit sketch</button>
+        <p className="small dim">{f.sketch.geoms.length} shapes, {f.sketch.cons.length} constraints. Double-click a sketch in the model tree to edit it.</p>
+      </>}
+      {(f.type === "pad" || f.type === "revolve") && <>
+        <label className="field"><span>Makes</span><select className="input" value={f.mode} onChange={(e) => { const mode = e.target.value as "new" | "join" | "cut"; onChange({ ...f, mode, target: mode === "new" ? undefined : f.target ?? live[live.length - 1] }); }}>
+          <option value="new">A new body</option><option value="join" disabled={!live.length}>Joined to a body</option><option value="cut" disabled={!live.length}>Cut from a body</option></select></label>
+        {f.mode !== "new" && targetPick(f.target, (target) => onChange({ ...f, target }), f.mode === "cut" ? "Cut from" : "Join to")}
+      </>}
+      {f.type === "pad" && <>
+        <N label="Length (mm)" value={f.length} min={0.001} onChange={(length) => onChange({ ...f, length })} />
+        <Check label="Other direction" value={!!f.reversed} set={(reversed) => onChange({ ...f, reversed })} />
+        <Check label="Both directions equally (symmetric)" value={!!f.symmetric} set={(symmetric) => onChange({ ...f, symmetric })} />
+      </>}
+      {f.type === "pocket" && <>
+        {targetPick(f.target, (target) => onChange({ ...f, target }), "Cut into")}
+        <Check label="Through all" value={!!f.through} set={(through) => onChange({ ...f, through })} />
+        {!f.through && <N label="Depth (mm)" value={f.depth} min={0.001} onChange={(depth) => onChange({ ...f, depth })} />}
+        <Check label="Other direction" value={!!f.reversed} set={(reversed) => onChange({ ...f, reversed })} />
+      </>}
+      {f.type === "revolve" && (() => {
+        const sk = names.get(f.sketch);
+        const axes = sk?.type === "sketch" ? sk.sketch.geoms.filter((g) => g.kind === "line" && g.construction) : [];
+        return <>
+          <label className="field"><span>Axis</span><select className="input" value={f.axis} onChange={(e) => onChange({ ...f, axis: e.target.value })}>
+            <option value="v">Sketch vertical axis</option><option value="h">Sketch horizontal axis</option>
+            {axes.map((g, i) => <option key={g.id} value={g.id}>Construction line {i + 1}</option>)}</select></label>
+          <N label="Angle (degrees)" value={f.angle} min={0.01} step={15} onChange={(angle) => onChange({ ...f, angle: Math.min(360, angle) })} />
+          <p className="small dim">The outline must not cross the axis. Draw a construction line in the sketch to spin around your own axis.</p>
+        </>;
+      })()}
+      {(f.type === "primitive" || f.type === "import") && <>
         <V3 label="Position (mm)" value={f.place.at} onChange={(at) => onChange({ ...f, place: { ...f.place, at } })} />
         <V3 label="Rotation (degrees)" value={f.place.rot} step={15} onChange={(rot) => onChange({ ...f, place: { ...f.place, rot } })} />
         <label className="field"><span>Colour</span><input className="input" type="color" value={f.color ?? "#5ab0ff"} onChange={(e) => onChange({ ...f, color: e.target.value })} /></label>

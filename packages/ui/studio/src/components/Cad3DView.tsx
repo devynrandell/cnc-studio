@@ -1,14 +1,14 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { BodyMesh } from "@cnc-studio/engine";
+import type { BodyMesh, SketchWire } from "@cnc-studio/engine";
 
 const PALETTE = [0x5ab0ff, 0xf0a04b, 0x7fd18b, 0xd88cf0, 0xf27a7a, 0x6fd6d0, 0xe8d36a];
 export const bodyColor = (i: number, c: string | null) => (c ? new THREE.Color(c).getHex() : PALETTE[i % PALETTE.length]!);
 
 /** three.js view of CAD bodies: Z up, orbit/pan/zoom, click to select (shift adds), a grid on Z0, edges drawn on top. */
-export function Cad3DView({ bodies, selected, onSelect, fitKey, onSnapshot }: {
-  bodies: BodyMesh[]; selected: string[]; onSelect: (id: string | null, add: boolean) => void;
+export function Cad3DView({ bodies, sketches = [], selected, onSelect, fitKey, onSnapshot }: {
+  bodies: BodyMesh[]; sketches?: SketchWire[]; selected: string[]; onSelect: (id: string | null, add: boolean) => void;
   /** change to re-frame the camera on everything */ fitKey: number;
   /** receives a PNG data URL of the view after each redraw (for the project thumbnail) */ onSnapshot?: (png: string) => void;
 }) {
@@ -73,15 +73,24 @@ export function Cad3DView({ bodies, selected, onSelect, fitKey, onSnapshot }: {
       eg.setAttribute("position", new THREE.BufferAttribute(b.edges, 3));
       c.group.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: on ? 0x9fe0ff : 0x0d1218 })));
     });
+    for (const w of sketches) {
+      for (const [arr, col] of [[w.lines, selected.includes(w.id) ? 0xffd84a : 0xf0c040], [w.construction, 0x5aa0ff]] as const) {
+        if (!arr.length) continue;
+        const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+        c.group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true })));
+      }
+    }
     c.render();
     if (onSnapshot && bodies.length) { try { onSnapshot(c.renderer.domElement.toDataURL("image/png")); } catch { /* tainted or lost context */ } }
-  }, [bodies, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bodies, sketches, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // frame everything
   useEffect(() => {
-    const c = ctx.current; if (!c || !bodies.length) return;
+    const c = ctx.current; if (!c || (!bodies.length && !sketches.length)) return;
     const box = new THREE.Box3();
     for (const b of bodies) box.union(new THREE.Box3(new THREE.Vector3(b.bbox[0], b.bbox[1], b.bbox[2]), new THREE.Vector3(b.bbox[3], b.bbox[4], b.bbox[5])));
+    for (const w of sketches) for (let i = 0; i < w.lines.length; i += 3) box.expandByPoint(new THREE.Vector3(w.lines[i], w.lines[i + 1], w.lines[i + 2]));
+    if (box.isEmpty()) return;
     const ctr = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length() || 50;
     c.controls.target.copy(ctr);
     c.camera.position.copy(ctr.clone().add(new THREE.Vector3(0.7, -1, 0.75).normalize().multiplyScalar(size * 1.4)));
