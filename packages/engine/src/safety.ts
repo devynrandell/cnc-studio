@@ -122,7 +122,7 @@ export function runChecks(parsed: Parsed, ctx: CheckContext): CheckResult[] {
     if (s.kind === 'rapid') continue
     const dz = s.p0[2] - s.p1[2]
     if (dz <= 1e-6 || s.p1[2] >= 0) continue
-    if (surface && s.p0[2] < -1e-3) continue
+    if (surface && s.p0[2] <= 1e-3) continue          // surface-following moves (into roughed wood) are judged by the step-down simulation; entries from the air still count
     const xy = segXYLen(s)
     if (xy >= 1e-6 && xy < 0.05 && dz < 0.01) continue
     if (xy < 1e-6) {

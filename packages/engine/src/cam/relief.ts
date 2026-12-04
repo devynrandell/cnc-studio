@@ -229,10 +229,30 @@ function levelPass(prog: Prog, stock: Stock, mask: Uint8Array, z0: number, res: 
     for (const [a, b] of runs) run(a * res, b * res, j * res)
     if (runs.length) flip = !flip
   }
+  // clean-up: wherever wood above this level is still within reach of the bit's edge from an allowed position
+  // (the rows don't land exactly on the boundary, so a strip can be left along walls)
+  const rr = tool.diameter / 2 - res * 0.5, nb = Math.max(0, Math.floor(rr / res))
+  const disk: [number, number][] = []
+  for (let dy = -nb; dy <= nb; dy++) for (let dx = -nb; dx <= nb; dx++) if (Math.hypot(dx, dy) * res <= rr) disk.push([dx, dy])
+  let reach: Uint8Array | null = null
   for (let pass = 0; pass < 4; pass++) {
+    // reach = allowed positions whose bit covers some leftover wood (wood above this level that the bit is allowed to remove)
+    const want = new Uint8Array(nx * ny)
+    if (!reach) {
+      reach = new Uint8Array(nx * ny)
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (mask[j * nx + i]) for (const [dx, dy] of disk) {
+        const x = i + dx, y = j + dy
+        if (x >= 0 && y >= 0 && x < nx && y < ny) reach[y * nx + x] = 1
+      }
+    }
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      if (!reach[k] || !(stock.top[k]! > z + 0.05)) continue
+      for (const [dx, dy] of disk) { const x = i + dx, y = j + dy; if (x >= 0 && y >= 0 && x < nx && y < ny && mask[y * nx + x]) want[y * nx + x] = 1 }
+    }
     let any = false
     for (let j = 0; j < ny; j++) {
-      const rs = runsOf(i => mask[j * nx + i] === 1 && stock.top[j * nx + i]! > z + 0.05, nx)
+      const rs = runsOf(i => want[j * nx + i] === 1, nx)
       if (rs.length) any = true
       for (const [a, b] of rs) run(a * res, b * res, j * res)
     }
@@ -242,6 +262,20 @@ function levelPass(prog: Prog, stock: Stock, mask: Uint8Array, z0: number, res: 
 }
 
 /** Ramer–Douglas–Peucker on one row (X along the row, Z height). */
+/** At steep steps (a wall), stay at the higher height until the bit is over the lower spot, so the straight move
+ *  between two samples never cuts diagonally through the corner of the wall: rise straight up, or go across and then down. */
+function stairs(pts: P3[]): P3[] {
+  const out: P3[] = []
+  for (let k = 0; k < pts.length; k++) {
+    const b = pts[k]!
+    if (k) {
+      const a = pts[k - 1]!, d = Math.hypot(b[0] - a[0], b[1] - a[1]), dz = b[2] - a[2]
+      if (Math.abs(dz) > Math.max(0.05, 2 * d)) out.push(dz > 0 ? [a[0], a[1], b[2]] : [b[0], b[1], a[2]])
+    }
+    out.push(b)
+  }
+  return out
+}
 function simplifyRow(pts: P3[], tol = 0.01): P3[] {
   const n = pts.length
   if (n <= 2) return pts
@@ -345,7 +379,7 @@ export function planRelief(r: Relief, lib: Library, opts: CamOptions, detail = '
   const rowsPts: P3[][] = rowJs.map((j, k) => {
     const pts: P3[] = []
     for (let i = 0; i < nx; i++) pts.push([i * res, j * res, Math.min(hFin[j * nx + i]!, 0)])
-    return simplifyRow(k % 2 === 0 ? pts : pts.reverse())
+    return simplifyRow(stairs(k % 2 === 0 ? pts : pts.reverse()))
   })
   // the surface the finishing pass will leave, from the actual moves (sampled every half cell along each row)
   const rb = finish.diameter / 2
@@ -422,7 +456,7 @@ export function planRelief(r: Relief, lib: Library, opts: CamOptions, detail = '
       const j0 = rint(pf.y / res)
       const seg: P3[] = []
       for (let jj = j0; jj <= rowJs[k]!; jj++) seg.push([pts[0]![0], jj * res, Math.min(hFin[jj * nx + col]!, 0)])
-      pf.emitPath3d(seg, fsF.feed, fsF.feed, false)
+      pf.emitPath3d(stairs(seg), fsF.feed, fsF.feed, false)
     }
     pf.emitPath3d(pts, fsF.feed, fsF.feed, false)
   })

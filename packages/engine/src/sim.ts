@@ -85,7 +85,7 @@ export function simulate(programs: [Parsed, Tool][], stock: [number, number, num
           for (let yy = y0; yy < y1; yy++)
             for (let xx = x0; xx < x1; xx++) {
               const k = (yy - iy + rc) * w + (xx - ix + rc)
-              if (inner[k]) { any = true; const h = H[yy * nx + xx]!; if (h > hmax) hmax = h }
+              if (inner[k]) { any = true; const h = H[yy * nx + xx]! - off[k]!; if (h > hmax) hmax = h }   // a ball's side sits higher than its tip
             }
           if (any) {
             const pl = hmax - s.p1[2]

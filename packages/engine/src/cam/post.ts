@@ -94,20 +94,42 @@ export function postGrbl(moves: Move[], a: PostArgs): string {
   return out.filter(l => l).join('\n') + '\n'
 }
 
-export const POSTS: Record<string, string> = { grbl: 'GRBL / FluidNC / grblHAL', linuxcnc: 'LinuxCNC', mach3: 'Mach3 / Mach4' }
+/** Controllers the same toolpaths can be written for. */
+export const POSTS: Record<string, string> = {
+  grbl: 'GRBL / FluidNC / grblHAL', linuxcnc: 'LinuxCNC / Tormach PathPilot', mach3: 'Mach3 / Mach4', uccnc: 'UCCNC',
+  masso: 'MASSO', centroid: 'Centroid Acorn / CNC12', buildbotics: 'Buildbotics / Onefinity', fanuc: 'Fanuc / Haas',
+}
+const DIALECT: Record<string, { ext: string; toolChange: boolean; percent: boolean; blend?: string; upper?: boolean; lineNumbers?: boolean; program?: boolean }> = {
+  grbl: { ext: 'nc', toolChange: false, percent: false },
+  linuxcnc: { ext: 'ngc', toolChange: true, percent: true, blend: 'G64 P0.02' },
+  mach3: { ext: 'tap', toolChange: true, percent: false },
+  uccnc: { ext: 'tap', toolChange: true, percent: false },
+  masso: { ext: 'nc', toolChange: true, percent: false },
+  centroid: { ext: 'nc', toolChange: true, percent: false },
+  buildbotics: { ext: 'ngc', toolChange: true, percent: false, blend: 'G64 P0.02' },
+  fanuc: { ext: 'nc', toolChange: true, percent: true, upper: true, lineNumbers: true, program: true },
+}
+/** File extension a controller expects. */
+export function postExtension(dialect: string): string { return DIALECT[dialect]?.ext ?? 'nc' }
 
-/** The same toolpaths for another controller (tool call before the spindle; LinuxCNC % wrapper and blending). */
+/** The same toolpaths for another controller (tool call before the spindle, % wrappers, path blending, program number, line numbers). */
 export function convertPost(gcode: string, dialect: string, toolNumber = 1): string {
   if (dialect === 'grbl') return gcode
-  if (!(dialect in POSTS)) throw new Error(`Unknown post-processor '${dialect}'. Choose one of: ${Object.keys(POSTS).join(', ')}.`)
+  const d = DIALECT[dialect]
+  if (!d) throw new Error(`Unknown post-processor '${dialect}'. Choose one of: ${Object.keys(POSTS).join(', ')}.`)
   const lines = gcode.replace(/\n+$/, '').split('\n')
   let out: string[] = []
-  for (const l of lines) {
-    if (l.startsWith('M3 ') && !out.some(x => x.startsWith(`T${toolNumber} M6`))) out.push(`T${toolNumber} M6`)
+  let toolDone = false
+  for (const raw of lines) {
+    let l = raw
+    if (d.upper) l = l.replace(/\(([^)]*)\)/g, (_, c: string) => `(${c.toUpperCase().replace(/[^A-Z0-9 .,:\-+/=#]/g, '')})`)
+    if (d.toolChange && !toolDone && l.startsWith('M3 ')) { out.push(`T${toolNumber} M6`); toolDone = true }
     out.push(l)
-    if (l.startsWith('G21 G90') && dialect === 'linuxcnc') out.push('G64 P0.02')
+    if (d.blend && l.startsWith('G21 G90')) out.push(d.blend)
   }
-  out.unshift(`( post: ${POSTS[dialect]} )`)
-  if (dialect === 'linuxcnc') out = ['%', ...out, '%']
+  out.unshift(`( post: ${d.upper ? POSTS[dialect]!.toUpperCase() : POSTS[dialect]} )`)
+  if (d.program) out.unshift('O1000 (CNC STUDIO)')
+  if (d.lineNumbers) { let n = 0; out = out.map((l) => (l.startsWith('(') || l.startsWith('O') || !l.trim() ? l : `N${(n += 10)} ${l}`)) }
+  if (d.percent) out = ['%', ...out, '%']
   return out.join('\n') + '\n'
 }

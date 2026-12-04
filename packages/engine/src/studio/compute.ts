@@ -11,6 +11,7 @@ import type { RGBA } from '../image'
 import { jobReport, humanSummary, verifyPlan, type VerifiedJob } from '../jobs'
 import { Library, type LibraryData, type MachineProfile } from '../library'
 import { bedCentre, importModel, layerSlicer, parseStl, placeMesh, planPrint, printMesh, printPreview, PrintError, type Placement, type PrintOptions, type PrintPlan } from '../printer'
+import { solidRelief, type SolidReliefOptions } from '../cam/solid'
 import { planPlasma, plasmaPreview, PlasmaError, type PlasmaOverride } from '../plasma'
 import { laserPreview, laserTestGrid, planLaserDesign, planLaserPhoto, type Gray, type LaserOverride, type LaserPlan, type PhotoMode } from '../laser'
 import { designMeta } from '../part'
@@ -129,6 +130,12 @@ export async function runRelief(img: RGBA, o: ReliefOptions, previewPx = 700): P
   const r = makeRelief(img, o)
   const sh = shadedRelief(r, previewPx)
   return { relief: reliefToJSON(r), preview: await encodePng(sh.data, sh.width, sh.height), stl: reliefStl(r), width: r.width, length: r.length, max_depth: r.max_depth }
+}
+/** A 3D CAD solid (binary STL) as a height map for 3D roughing and finishing. */
+export async function runSolid(stl: Uint8Array, volume: number | null, o: SolidReliefOptions) {
+  const sr = solidRelief(parseStl(stl), volume, o)
+  const sh = shadedRelief(sr.relief, 400)
+  return { relief: reliefToJSON(sr.relief), thumbnail: await encodePng(sh.data, sh.width, sh.height), part_mm: sr.part_mm, undercut_pct: sr.undercut_pct }
 }
 export async function reliefFiles(j: ReliefJSON, thickness?: number) {
   const r = reliefFromJSON(j)
@@ -280,5 +287,5 @@ export async function runPlasma(i: CamIn): Promise<CamOut> {
 }
 
 /** Everything the worker exposes. */
-export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest, runPrint, runPlasma }
+export const COMPUTE = { designFromSpec, cadDesign, cadPreview, runCam, runRelief, reliefFiles, runTrace, runLaser, runLaserTest, runPrint, runPlasma, runSolid }
 export type ComputeApi = { [K in keyof typeof COMPUTE]: (...a: Parameters<(typeof COMPUTE)[K]>) => Promise<Awaited<ReturnType<(typeof COMPUTE)[K]>>> }

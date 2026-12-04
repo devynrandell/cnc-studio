@@ -4,7 +4,7 @@ import { Agent, describeSpec, newConvState, type AgentReply, type ConvState } fr
 import { AiError, ClaudeAI, DEFAULT_AI_MODEL, type FetchLike } from '../ai'
 import { validateModel } from '../cad'
 import { geometryKey, starterModel, type CadModel } from '../cad'
-import { convertPost } from '../cam/post'
+import { convertPost, postExtension } from '../cam/post'
 import { computeFeeds } from '../feeds'
 import { parseGcode } from '../gcode'
 import { toolpathJson } from '../jobs'
@@ -20,7 +20,7 @@ import { importDrawing } from '../importer'
 import { bytesToB64 } from '../png'
 import { cleanupStrokes, cleanSvg } from '../sketch'
 import { MAX_PART_X, MAX_PART_Y, TEMPLATES, newSpec, setMachineLimits, setMaxThrough, type Spec } from '../templates'
-import { EngineError } from '../util'
+import { EngineError, pyRound } from '../util'
 import { fmtDual } from '../units'
 import { COMPUTE, type CamBody, type ComputeApi, type DesignOut, type Dims, type ReliefJSON } from './compute'
 import type { RGBA } from '../image'
@@ -543,7 +543,7 @@ export class Studio {
       if (text === undefined) throw new StudioError(404, 'File not found.')
       if (post === 'grbl') return { name: file, text }
       const m = /^(\d+)_/.exec(file)
-      return { name: file.replace(/\.nc$/, `_${post}.${post === 'linuxcnc' ? 'ngc' : 'tap'}`), text: convertPost(text, post, m ? Number(m[1]) : 1) }
+      return { name: file.replace(/\.nc$/, `_${post}.${postExtension(post)}`), text: convertPost(text, post, m ? Number(m[1]) : 1) }
     })
   }
 
@@ -605,6 +605,25 @@ export class Studio {
         out.project = await this.publicProject(p)
       }
       return out
+    })
+  }
+
+  /** 3D CAM: make a carving project from a 3D CAD part (binary STL), for 3D roughing and finishing on a router or mill. */
+  solidToCam(stl: Uint8Array, f: { name?: string; material?: string | null; base_mm?: number; margin_mm?: number; volume_mm3?: number | null; source?: string | null } = {}) {
+    return this.run(async () => {
+      if (stl.byteLength > 150e6) throw new StudioError(422, 'That part is too detailed (over 150 MB as a mesh).')
+      const r = await this.compute.runSolid(stl, f.volume_mm3 ?? null, { base_mm: f.base_mm, margin_mm: f.margin_mm })
+      const mat = this.lib.resolveMaterial(f.material || 'hardwood').key
+      const rel = r.relief
+      const spec = newSpec({ object_type: 'custom', title: '3D part', material: mat, thickness_mm: rel.thickness, width_mm: rel.width, length_mm: rel.length,
+        relief: { depth_mm: rel.max_depth, border_mm: 0, light_is_high: true, smooth: 0 }, provenance: { object_type: 'solid', source: f.source ?? null } } as any)
+      const p = this.newProject(`${(f.name ?? '3D part').slice(0, 50) || '3D part'} (3D toolpaths)`)
+      this.reliefProject(p, rel, spec, pngUrl(r.thumbnail))
+      const notes = [`Cut from the top in 3D: the part (${r.part_mm.join(' x ')} mm) stays joined to a ${pyRound(rel.thickness - rel.max_depth, 2)} mm base of board — cut it free afterwards.`]
+      if (r.undercut_pct >= 1) notes.push(`About ${r.undercut_pct}% of the part is under overhangs a 3-axis machine can't reach from the top; that material will be left in place. Flip the part and cut the other side, or split it into pieces.`)
+      p.params = { ...(p.params ?? {}), warnings: [...(p.params?.warnings ?? []), ...notes] }
+      await this.put(p)
+      return { project: await this.publicProject(p), part_mm: r.part_mm, undercut_pct: r.undercut_pct, notes }
     })
   }
 

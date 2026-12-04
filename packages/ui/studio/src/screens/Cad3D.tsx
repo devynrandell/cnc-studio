@@ -46,7 +46,7 @@ export function Cad3D() {
       <h1>3D CAD <span className="adv-tag">ADVANCED</span></h1>
       <section className="card">
         <h2>Full 3D modelling</h2>
-        <p className="dim">Solid shapes, joining and cutting them, moving and turning, STEP and STL import and export — on the same geometry kernel FreeCAD uses (OpenCASCADE). Sketches, fillets, drawings and assemblies are coming next.</p>
+        <p className="dim">Sketches with constraints, pads, pockets, fillets, shells, holes, patterns, lofts and sweeps, assemblies with joints, 2D drawings, STEP and STL — on the same geometry kernel FreeCAD uses (OpenCASCADE). Then make 3D toolpaths or print it.</p>
         <button className="btn primary big" onClick={() => void create()}>New 3D part</button>
       </section>
       {list && list.length > 0 && <section className="card" style={{ marginTop: 16 }}>
@@ -59,10 +59,12 @@ export function Cad3D() {
       </section>}
     </div>
   );
-  return <Workspace key={project.id} project={project} printer={(profile?.kind ?? "router") === "printer"} goMake={() => go("make")} onBack={() => setProjectId(null)} />;
+  const kind = profile?.kind ?? "router";
+  return <Workspace key={project.id} project={project} printer={kind === "printer"} mill={!["printer", "laser", "plasma"].includes(kind)} goMake={() => go("make")}
+    openCam={(id) => { setProjectId(id); go("make"); }} onBack={() => setProjectId(null)} />;
 }
 
-function Workspace({ project, printer, goMake, onBack }: { project: Project; printer: boolean; goMake: () => void; onBack: () => void }) {
+function Workspace({ project, printer, mill, goMake, openCam, onBack }: { project: Project; printer: boolean; mill: boolean; goMake: () => void; openCam: (id: string) => void; onBack: () => void }) {
   const [doc, setDocRaw] = useState<Doc3D>(project.cad3d ?? emptyDoc());
   const [past, setPast] = useState<Doc3D[]>([]);
   const [future, setFuture] = useState<Doc3D[]>([]);
@@ -296,6 +298,18 @@ function Workspace({ project, printer, goMake, onBack }: { project: Project; pri
       goMake();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
+  // 3D CAM: the part (or the selected bodies) becomes a 3D carving job — roughing then finishing, cut from the top.
+  const toCam = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const sid = sel.filter((id) => live.includes(id));
+      const ids = sid.length ? sid : live;
+      const bytes = await kernel3d.export(doc, "stl", sid.length ? sid : undefined, refs);
+      const volume = bodies.filter((b) => ids.includes(b.id)).reduce((a, b) => a + (b.volume_mm3 ?? 0), 0) || null;
+      const r = await api.solidToCam(bytes as Uint8Array, { name, volume_mm3: volume, source: project.id });
+      openCam(r.project.id);
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
   const onSnapshot = useCallback((png: string) => {
     const img = new Image();
     img.onload = () => { const c = document.createElement("canvas"); c.width = 320; c.height = Math.round((320 * img.height) / img.width); c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height); snap.current = c.toDataURL("image/jpeg", 0.8); };
@@ -372,6 +386,7 @@ function Workspace({ project, printer, goMake, onBack }: { project: Project; pri
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("step")}>Export STEP</button>
             <button className="btn" disabled={busy || !bodies.length} onClick={() => void doExport("stl")}>Export STL</button>
             {printer && <button className="btn primary" disabled={busy || !bodies.length} onClick={() => void toPrinter()}>Print it</button>}
+            {mill && <button className="btn primary" disabled={busy || !bodies.length} title="3D roughing and finishing toolpaths, cut from the top (3-axis)" onClick={() => void toCam()}>Make toolpaths</button>}
           </span>
         </div>
       </div>

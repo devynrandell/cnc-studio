@@ -91,6 +91,8 @@ export const api = {
   limits: () => call<LibraryLimits>(() => studio().limits()),
   feeds: (material: string, tool: string) => call<Feeds>(() => studio().feeds(material, tool)),
   machineProfile: () => call<MachineProfile>(() => studio().machineProfile()),
+  solidToCam: (stl: Uint8Array, f: { name?: string; material?: string | null; base_mm?: number; margin_mm?: number; volume_mm3?: number | null; source?: string | null }) =>
+    call<{ project: Project; part_mm: [number, number, number]; undercut_pct: number; notes: string[] }>(() => studio().solidToCam(stl, f) as any),
   printFile: (file: File, b: Record<string, unknown>) => call<CamResult>(async () => studio().printFile(new Uint8Array(await file.arrayBuffer()), file.name, b) as any),
   sendToKlipper: (jobId: string, host: string, port: number, start: boolean) => call<{ started: boolean; path: string }>(() => studio().sendToKlipper(jobId, host, port, start)),
   laserTest: (material: string, kind: "engrave" | "cut" = "engrave", thickness = 3) => call<LaserTestResult>(() => studio().laserTest(material, kind, thickness)),

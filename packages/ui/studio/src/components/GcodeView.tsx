@@ -1,3 +1,4 @@
+import { POSTS } from "@cnc-studio/engine";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { CamProgram } from "../api/types";
@@ -43,7 +44,7 @@ export function GcodeView({ programs, jobId }: { programs: CamProgram[]; jobId: 
         <span className="mono">{prog.file}{text ? ` · ${lines.length.toLocaleString()} lines · ${moves.toLocaleString()} moves` : ""}</span>
         <span className="row" style={{ gap: 6 }}>
           <select className="input" aria-label="Format for" value={post} onChange={(e) => setPost(e.target.value)} style={{ minHeight: 40 }}>
-            <option value="grbl">GRBL / FluidNC / grblHAL</option><option value="linuxcnc">LinuxCNC</option><option value="mach3">Mach3 / Mach4</option>
+            {Object.entries(POSTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           <a className="btn" href={dl?.url} download={dl?.name ?? prog.file} aria-disabled={!dl}>Download</a>
         </span>
